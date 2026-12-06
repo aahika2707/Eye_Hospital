@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { NavLink, Routes, Route, useNavigate, Navigate } from 'react-router-dom';
+import { NavLink, Routes, Route, useNavigate, Navigate, useLocation } from 'react-router-dom';
 import * as I from 'lucide-react';
 import { api, useApi, useApp, AppCtx, useNow, useLive, getToken, logout } from './api';
 import { Login } from './pages/Login';
@@ -47,18 +47,19 @@ function EyeLogo(props) {
   return <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="2.4" {...props}><path d="M3 24s8-13 21-13 21 13 21 13-8 13-21 13S3 24 3 24z" /><circle cx="24" cy="24" r="7" /><circle cx="24" cy="24" r="2.5" fill="currentColor" /></svg>;
 }
 
-function Sidebar() {
+function Sidebar({ open: drawer, onClose }) {
   const { user } = useApp();
   const [open, setOpen] = useState(() => JSON.parse(localStorage.getItem('navOpen') || '{"AI Agents":true}'));
   const toggle = (t) => { const n = { ...open, [t]: !open[t] }; setOpen(n); localStorage.setItem('navOpen', JSON.stringify(n)); };
   return (
-    <aside className="sidebar">
+    <aside className={`sidebar ${drawer ? 'open' : ''}`}>
+      <button className="icon-btn drawer-close" onClick={onClose} aria-label="Close menu"><I.X size={18} /></button>
       <div className="brand"><EyeLogo className="brand-logo" /><div><h1>JESA EyeCare <span>AI OS</span></h1><small>AI Operating System for Eye Hospitals</small></div></div>
       <nav className="nav">
         {NAV.map((s) => ({ ...s, items: s.items.filter(([to]) => canOpen(user, to)) })).filter((s) => s.items.length).map((sec, si) => (
           <div key={si}>
             {sec.title && <div className="nav-section" style={{ cursor: 'pointer', display: 'flex' }} onClick={() => toggle(sec.title)}>{sec.title}<I.ChevronDown size={14} style={{ marginLeft: 'auto', transform: open[sec.title] === false ? 'rotate(-90deg)' : 'none' }} /></div>}
-            {open[sec.title] !== false && sec.items.map(([to, label, Icon, , ai]) => <NavLink key={to} to={to} end><Icon />{label}{ai && <span className="ai-tag">AI</span>}</NavLink>)}
+            {open[sec.title] !== false && sec.items.map(([to, label, Icon, , ai]) => <NavLink key={to} to={to} end onClick={onClose}><Icon />{label}{ai && <span className="ai-tag">AI</span>}</NavLink>)}
           </div>
         ))}
       </nav>
@@ -83,7 +84,7 @@ function SearchBox() {
   );
 }
 
-function TopBar() {
+function TopBar({ onMenu }) {
   const now = useNow(1000); const live = useLive();
   const { boot } = useApp();
   const [dash] = useApi('/dashboard', { interval: 60000 });
@@ -93,15 +94,16 @@ function TopBar() {
   const alerts = [...(dash?.alerts || []), ...(dash?.insights || []).map((i) => ({ level: i.level, text: i.title }))];
   return (
     <header className="topbar">
-      <div className="top-pill"><I.Building2 size={17} />{boot?.settings.hospital || 'Jesa Eye Hospital'}</div>
-      <div className="top-pill"><I.CalendarDays size={17} />{d.toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}<b style={{ marginLeft: 10 }}>{d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</b></div>
+      <button className="icon-btn menu-btn" onClick={onMenu} aria-label="Open menu"><I.Menu /></button>
+      <div className="top-pill hide-m"><I.Building2 size={17} />{boot?.settings.hospital || 'Jesa Eye Hospital'}</div>
+      <div className="top-pill hide-m"><I.CalendarDays size={17} />{d.toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}<b style={{ marginLeft: 10 }}>{d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</b></div>
       <SearchBox />
       <div className="top-icons">
-        <span title={live ? 'Live – realtime updates connected' : 'Reconnecting…'} className="row small muted" style={{ gap: 6 }}><span className={`live-dot ${live ? '' : 'off'}`} />{live ? 'Live' : 'Offline'}</span>
+        <span title={live ? 'Live – realtime updates connected' : 'Reconnecting…'} className="row small muted live-ind" style={{ gap: 6 }}><span className={`live-dot ${live ? '' : 'off'}`} />{live ? 'Live' : 'Offline'}</span>
         <ThemeToggle />
         <button className="icon-btn" onClick={() => setNotif(!notif)} title="Notifications"><I.Bell />{alerts.length > 0 && <span className="dot" />}</button>
-        <button className="icon-btn" onClick={() => nav('/voice')} title="WhatsApp"><I.MessageCircle style={{ color: '#22c55e' }} /></button>
-        <button className="icon-btn" onClick={() => nav('/voice')} title="Calls"><I.Phone /></button>
+        <button className="icon-btn hide-m" onClick={() => nav('/voice')} title="WhatsApp"><I.MessageCircle style={{ color: '#22c55e' }} /></button>
+        <button className="icon-btn hide-m" onClick={() => nav('/voice')} title="Calls"><I.Phone /></button>
         <UserMenu />
       </div>
       {notif && (
@@ -148,12 +150,16 @@ function Shell({ user, setUser }) {
   /** Wraps an async action: shows a success toast or the server's error message. */
   const run = useCallback(async (fn, ok) => { try { const r = await fn(); if (ok) toast(typeof ok === 'function' ? ok(r) : ok); return r; } catch (e) { toast(e.message, 'error'); return null; } }, [toast]);
   const routes = NAV.flatMap((s) => s.items);
+  const [drawer, setDrawer] = useState(false);
+  const loc = useLocation();
+  useEffect(() => { setDrawer(false); }, [loc.pathname]);
   return (
     <AppCtx.Provider value={{ boot, user, patientId, setPatientId, toast, run }}>
       <div className="app">
-        <Sidebar />
+        <Sidebar open={drawer} onClose={() => setDrawer(false)} />
+        {drawer && <div className="drawer-backdrop" onClick={() => setDrawer(false)} />}
         <div className="main">
-          <TopBar />
+          <TopBar onMenu={() => setDrawer(true)} />
           <main className="content">
             <Routes>
               {routes.filter(([to]) => canOpen(user, to)).map(([to, , , C]) => <Route key={to} path={to} element={<C />} />)}
