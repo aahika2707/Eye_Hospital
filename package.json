@@ -1,0 +1,11 @@
+{
+  "name": "jesa-eyecare-ai-os",
+  "version": "1.0.0",
+  "private": true,
+  "description": "JESA EyeCare AI OS – AI operating system for eye hospitals",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "npm ci --prefix server && npm ci --prefix client --include=dev && npm run build --prefix client",
+    "start": "node server/index.js"
+  }
+}
