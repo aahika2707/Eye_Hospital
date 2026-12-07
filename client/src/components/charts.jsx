@@ -25,8 +25,8 @@ export function LineChart({ series, labels, height = 180, min, max, fmt = (v) =>
         const d = pts.map((p, i) => `${i ? 'L' : 'M'}${p[0]},${p[1]}`).join(' ');
         return (
           <g key={si}>
-            {area && pts.length > 1 && <path d={`${d} L${pts.at(-1)[0]},${y(lo)} L${pts[0][0]},${y(lo)} Z`} fill={s.color} opacity="0.13" />}
-            <path d={d} fill="none" stroke={s.color} strokeWidth="2.4" style={{ filter: `drop-shadow(0 0 4px ${s.color}88)` }} />
+            {area && pts.length > 1 && <path d={`${d} L${pts.at(-1)[0]},${y(lo)} L${pts[0][0]},${y(lo)} Z`} fill={s.color} opacity="0.13" className="area-in" />}
+            <path d={d} pathLength="1" className="line-draw" fill="none" stroke={s.color} strokeWidth="2.4" style={{ filter: `drop-shadow(0 0 4px ${s.color}88)` }} />
             {showDots && pts.length < 40 && pts.map((p, i) => <circle key={i} cx={p[0]} cy={p[1]} r="3.6" fill={s.color} />)}
           </g>
         );
@@ -56,7 +56,7 @@ export function Donut({ data, size = 150, thickness = 18, center, sub }) {
   return (
     <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ flex: 'none' }}>
       <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgba(148,163,184,0.12)" strokeWidth={thickness} />
-      {data.map((d, i) => { const len = (d.value / total) * c; const el = <circle key={i} cx={size / 2} cy={size / 2} r={r} fill="none" stroke={d.color || PALETTE[i % PALETTE.length]} strokeWidth={thickness} strokeDasharray={`${Math.max(0, len - 2)} ${c}`} strokeDashoffset={-off} transform={`rotate(-90 ${size / 2} ${size / 2})`} style={{ filter: `drop-shadow(0 0 3px ${d.color || PALETTE[i]}66)` }}><title>{d.label}: {d.value}</title></circle>; off += len; return el; })}
+      {data.map((d, i) => { const len = (d.value / total) * c; const el = <circle key={i} cx={size / 2} cy={size / 2} r={r} fill="none" stroke={d.color || PALETTE[i % PALETTE.length]} strokeWidth={thickness} strokeDasharray={`${Math.max(0, len - 2)} ${c}`} strokeDashoffset={-off} className="donut-seg" transform={`rotate(-90 ${size / 2} ${size / 2})`} style={{ filter: `drop-shadow(0 0 3px ${d.color || PALETTE[i]}66)` }}><title>{d.label}: {d.value}</title></circle>; off += len; return el; })}
       <text x="50%" y={sub ? '47%' : '53%'} textAnchor="middle" fill="var(--text)" fontSize={size / 6.5} fontWeight="700">{center}</text>
       {sub && <text x="50%" y="62%" textAnchor="middle" fill="var(--muted)" fontSize={size / 12}>{sub}</text>}
     </svg>

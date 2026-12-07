@@ -69,7 +69,7 @@ function glaucomaAnalysis(db, patientId) {
   }
   if (vf) {
     const md = Math.min(vf.od.md, vf.os.md);
-    if (md < -2) { score += clamp(-md * 3, 0, 18); findings.push({ level: md < -6 ? 'high' : 'warn', text: `Visual field ${md < -6 ? 'moderate' : 'early'} glaucomatous changes (MD ${vf.od.md}/${vf.os.md} dB)` }); }
+    if (md < -2) { score += clamp(-md * 3, 0, 18); findings.push({ level: md < -6 ? 'high' : 'warn', text: `Visual field ${md < -6 ? 'moderate' : 'early'} glaucomatous changes (MD ${round(vf.od.md)}/${round(vf.os.md)} dB)` }); }
     factors.push({ name: 'Visual Field', status: md < -6 ? 'Moderate Loss' : md < -2 ? 'Early Change' : 'Normal', level: md < -2 ? 'warn' : 'ok' });
   }
   if (fundus) {

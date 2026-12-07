@@ -20,14 +20,85 @@ const ICON = Object.fromEntries(CORE.map((c) => [c[0], c[2]]));
 const EXTRA_ICON = { call: I.Phone, appointment: I.CalendarDays, surgery: I.Scissors, inventory: I.Boxes, revenue: I.IndianRupee, engagement: I.MessageCircle, claims: I.Shield };
 const iconOf = (k) => ICON[k] || EXTRA_ICON[k] || I.Bot;
 
+/** Live scan of one agent: what it checked, its findings (click → open the patient/module), Run now. */
+function AgentFindings({ k, max = 340, onRan }) {
+  const [s, load] = useApi(`/agents/${k}/scan`); const { run, setPatientId } = useApp(); const nav = useNavigate();
+  const [busy, setBusy] = useState(false);
+  if (!s) return <Loading />;
+  const doRun = async () => { setBusy(true); const r = await run(() => api.post(`/agents/${k}/run`), (x) => `${x.name}: ${x.findings.length ? `${x.findings.length} finding(s)` : 'all clear'}`); setBusy(false); if (r) { load(); onRan?.(r); } };
+  const open = (f) => { if (!f.link) return; if (f.patientId) setPatientId(f.patientId); nav(f.link); };
+  return (
+    <div>
+      <div className="row between small" style={{ marginBottom: 6 }}>
+        <span className="muted"><I.Radar size={13} style={{ verticalAlign: -2 }} /> Live check: {s.checked}</span>
+        {s.last && <span className="muted">Last run {fmtTime(s.last.at)} · {s.last.findings} finding(s)</span>}
+      </div>
+      <div className={`col ag-findings ${busy ? 'scanning' : ''}`} style={{ gap: 2, maxHeight: max, overflowY: 'auto' }}>
+        {s.findings.length ? s.findings.map((f, i) => (
+          <div key={i} className={`af-row ${f.link ? 'link' : ''}`} style={{ animationDelay: `${Math.min(i, 25) * 35}ms` }} onClick={() => open(f)} title={f.link ? 'Open' : undefined}>
+            <Finding level={f.level}>{f.text}</Finding>{f.link && <I.ChevronRight size={15} className="muted" />}
+          </div>)) : <Finding level="ok">All clear – nothing needs attention right now.</Finding>}
+      </div>
+      <div className="row mt" style={{ justifyContent: 'flex-end', gap: 8 }}>
+        <Btn primary icon={busy ? I.Loader2 : I.Play} disabled={busy || !s.enabled} onClick={doRun} title={s.enabled ? undefined : 'Agent is paused'}>{busy ? 'Scanning…' : s.enabled ? 'Run agent now' : 'Paused'}</Btn>
+      </div>
+    </div>
+  );
+}
+
+function AgentModal({ a, onClose }) {
+  const { run } = useApp(); const nav = useNavigate(); const Ic = iconOf(a.key); const core = CORE.find((c) => c[0] === a.key);
+  return (
+    <Modal title={a.name} icon={I.Bot} onClose={onClose} width={760}>
+      <div className="row" style={{ gap: 12, marginBottom: 10 }}>
+        <span className={`ic-dot big ag-bot ${a.active ? 'live' : ''}`} style={{ color: core?.[3] }}><Ic size={22} /></span>
+        <div style={{ flex: 1 }}><div className="small muted">{a.desc}</div><div className="row small" style={{ gap: 6, marginTop: 4 }}><Badge color={a.active ? 'green' : 'gray'}>{a.active ? 'Active' : 'Paused'}</Badge><Badge color="blue">{a.group}</Badge><span>{a.today} today · {a.week} this week</span></div></div>
+        <Toggle on={a.active} onClick={() => run(() => api.post(`/agents/${a.key}/toggle`), (r) => `${a.name} ${r.active ? 'activated' : 'paused'}`)} />
+      </div>
+      <AgentFindings k={a.key} />
+      {core && <div className="row" style={{ justifyContent: 'flex-start', marginTop: -36 }}><Btn icon={I.ArrowRight} onClick={() => { onClose(); nav(`/agents/${a.key}`); }}>Open Agent Workspace</Btn></div>}
+    </Modal>
+  );
+}
+
+/** Animated agent network: flowing links + data packets between the orchestrator and each agent. */
+function AgentNetwork({ core, R, busy, onPick }) {
+  const S = 2 * R + 130, cx = R + 65; const dur = busy ? 0.8 : 2.4;
+  return (
+    <div className={`hub ${busy ? 'busy' : ''}`} style={{ height: S }}>
+      <svg className="hub-lines" viewBox={`0 0 ${S} ${S}`} preserveAspectRatio="xMidYMid meet">
+        <defs><filter id="pglow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.5" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs>
+        <circle cx={cx} cy={cx} r={R * 0.62} className="hub-orbit o1" /><circle cx={cx} cy={cx} r={R * 0.8} className="hub-orbit o2" /><circle cx={cx} cy={cx} r={R + 2} className="hub-orbit o3" />
+        {core.map((a, i) => { const t = (i / core.length) * Math.PI * 2 - Math.PI / 2; const x2 = cx + R * Math.cos(t), y2 = cx + R * Math.sin(t); const d = `M${cx},${cx} L${x2},${y2}`; return (
+          <g key={a.key}>
+            <path id={`hl${i}`} d={d} className={`hub-link ${a.active ? 'on' : 'off'}`} style={{ stroke: a.active ? a.c : '#334155' }} />
+            {a.active && [0, 1].map((j) => { const back = j === 1; return (
+              <circle key={j} r="3.6" fill={a.c} opacity="0" filter="url(#pglow)">
+                <animateMotion dur={`${dur}s`} begin={`${(i * 0.27 + j * dur / 2).toFixed(2)}s`} repeatCount="indefinite" keyPoints={back ? '1;0' : '0;1'} keyTimes="0;1" calcMode="linear"><mpath href={`#hl${i}`} /></animateMotion>
+                <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.15;0.85;1" dur={`${dur}s`} begin={`${(i * 0.27 + j * dur / 2).toFixed(2)}s`} repeatCount="indefinite" />
+              </circle>); })}
+          </g>); })}
+      </svg>
+      <div className="hub-center"><span className="hub-halo" /><I.BrainCircuit size={40} /><b>JESA AI</b><span className="small muted">{busy ? 'Running agents…' : 'Orchestrator'}</span></div>
+      {core.map((a, i) => { const t = (i / core.length) * Math.PI * 2 - Math.PI / 2; const n = a.lastRun?.findings; return (
+        <button key={a.key} className={`hub-node ${a.active ? 'live' : 'off'} ${busy && a.active ? 'scanning' : ''}`} style={{ left: `calc(50% + ${R * Math.cos(t)}px)`, top: `calc(50% + ${R * Math.sin(t)}px)`, borderColor: a.c, '--c': a.c, '--d': `${i * 0.15}s` }} onClick={() => onPick(a)}>
+          {n != null && <span className={`hub-badge ${a.lastRun.high ? 'hi' : n ? 'w' : 'ok'}`} title="Findings in last scan">{n}</span>}
+          <a.Ic size={22} style={{ color: a.c }} /><span className="hub-label">{a.name.replace(' Agent', '')}</span><span className="small muted">{a.today} today</span>
+        </button>); })}
+    </div>
+  );
+}
+
 /* ---------------------------------------------------------------- Agents Command Center (hub) */
 export function AgentsHub() {
   const [A] = useApi('/agents', { interval: 30000 });
   const nav = useNavigate();
   const { run } = useApp();
+  const [busy, setBusy] = useState(false); const [found, setFound] = useState(null); const [pick, setPick] = useState(null);
   if (!A) return <Loading />;
   const am = Object.fromEntries(A.agents.map((a) => [a.key, a]));
   const core = CORE.map(([k, n, Ic, c]) => ({ ...am[k], Ic, c }));
+  const runAll = async () => { setBusy(true); const t0 = Date.now(); const r = await run(() => api.post('/agents/run'), (x) => `${x.runs.length} agents ran – ${x.findings.length} finding(s)`); await new Promise((ok) => setTimeout(ok, Math.max(0, 1500 - (Date.now() - t0)))); setBusy(false); if (r) setFound(r); };
   const days = core[0].trend.map((t) => t.label);
   const total = days.map((_, i) => A.agents.reduce((s, a) => s + a.trend[i].value, 0));
   const R = 205;
@@ -35,7 +106,8 @@ export function AgentsHub() {
     <>
       <PageHead icon={I.Bot} title="AI Agents Command Center" sub="Nine specialised clinical agents orchestrated across the complete eye-care pathway" active>
         <Btn icon={I.Settings} onClick={() => nav('/agents/manage')}>Manage Agents</Btn>
-        <Btn primary icon={I.Sparkles} onClick={() => nav('/ai')}>AI Command Center</Btn>
+        <Btn icon={I.Sparkles} onClick={() => nav('/ai')}>AI Command Center</Btn>
+        <Btn primary icon={busy ? I.Loader2 : I.Play} disabled={busy} onClick={runAll}>{busy ? 'Running agents…' : 'Run All Agents'}</Btn>
       </PageHead>
       <div className="grid g5 mb">
         <Kpi icon={I.Bot} label="Active Agents" value={`${A.totals.active}/${A.totals.agents}`} />
@@ -45,19 +117,17 @@ export function AgentsHub() {
         <Kpi icon={I.Target} label="Avg. Accuracy" value={`${(core.reduce((s, a) => s + a.accuracy, 0) / core.length).toFixed(1)}%`} />
       </div>
       <div className="grid mb" style={{ gridTemplateColumns: '1.6fr 1fr' }}>
-        <Card title="Clinical Agent Network" icon="ai" glow>
-          <div className="hub" style={{ height: 2 * R + 130 }}>
-            <svg className="hub-lines" viewBox={`0 0 ${2 * R + 130} ${2 * R + 130}`} preserveAspectRatio="xMidYMid meet">{core.map((a, i) => { const t = (i / core.length) * Math.PI * 2 - Math.PI / 2, cx = R + 65; return <line key={a.key} x1={cx} y1={cx} x2={cx + R * Math.cos(t)} y2={cx + R * Math.sin(t)} stroke={a.active ? a.c : '#334155'} strokeOpacity=".55" strokeDasharray={a.active ? '0' : '4 4'} />; })}</svg>
-            <div className="hub-center"><I.BrainCircuit size={40} /><b>JESA AI</b><span className="small muted">Orchestrator</span></div>
-            {core.map((a, i) => { const t = (i / core.length) * Math.PI * 2 - Math.PI / 2; return (
-              <button key={a.key} className={`hub-node ${a.active ? '' : 'off'}`} style={{ left: `calc(50% + ${R * Math.cos(t)}px)`, top: `calc(50% + ${R * Math.sin(t)}px)`, borderColor: a.c }} onClick={() => nav(`/agents/${a.key}`)}>
-                <a.Ic size={22} style={{ color: a.c }} /><span className="hub-label">{a.name.replace(' Agent', '')}</span><span className="small muted">{a.today} today</span>
-              </button>); })}
-          </div>
+        <Card title="Clinical Agent Network" icon="ai" glow right={busy && <Badge color="purple">Swarm running…</Badge>}>
+          <AgentNetwork core={core} R={R} busy={busy} onPick={setPick} />
+          <div className="small muted" style={{ textAlign: 'center' }}>Click an agent to see what it found · badge = findings in its last scan</div>
         </Card>
-        <Card title="Live Agent Activity" icon={I.Activity} right={<span className="live-dot" />}><div className="col" style={{ gap: 8, maxHeight: 560, overflowY: 'auto' }}>{A.recent.map((x, i) => { const k = A.agents.find((a) => x.agent && a.name === x.agent)?.key; const Ic = iconOf(k); return <div key={i} className="row" style={{ alignItems: 'flex-start' }}><span className="ic-dot"><Ic size={14} /></span><div style={{ flex: 1 }}><div className="small"><b>{x.agent}</b> <span className="muted">· {fmtTime(x.at)}</span></div><div className="small">{x.message}</div></div></div>; })}{!A.recent.length && <Empty>No activity yet</Empty>}</div></Card>
+        <Card title="Live Agent Activity" icon={I.Activity} right={<span className="live-dot" />}><div className="col" style={{ gap: 8, maxHeight: 560, overflowY: 'auto' }}>{A.recent.map((x, i) => { const k = A.agents.find((a) => x.agent && a.name === x.agent)?.key; const Ic = iconOf(k); return <div key={x.id || i} className="row act-in" style={{ alignItems: 'flex-start', animationDelay: `${i * 35}ms` }}><span className="ic-dot"><Ic size={14} /></span><div style={{ flex: 1 }}><div className="small"><b>{x.agent}</b> <span className="muted">· {fmtTime(x.at)}</span></div><div className="small">{x.message}</div></div></div>; })}{!A.recent.length && <Empty>No activity yet</Empty>}</div></Card>
       </div>
-      <Card title="Patient Pathway Orchestration" icon={I.Workflow} className="mb"><div className="chev-steps">{CORE.map(([k, n, Ic, c], i) => <div key={k} className={am[k].today ? 'done' : ''} onClick={() => nav(`/agents/${k}`)} style={{ cursor: 'pointer' }}><span className="n">{i + 1}</span><Ic size={16} style={{ color: c }} /> {n.replace(' Agent', '')}<div className="small muted">{am[k].today} tasks</div></div>)}</div></Card>
+      <Card title="Patient Pathway Orchestration" icon={I.Workflow} className="mb"><div className={`chev-steps flow ${busy ? 'busy' : ''}`}>{CORE.map(([k, n, Ic, c], i) => <div key={k} className={am[k].today ? 'done' : ''} onClick={() => setPick(am[k])} style={{ cursor: 'pointer', '--d': `${i * 0.35}s` }}><span className="n">{i + 1}</span><Ic size={16} style={{ color: c }} /> {n.replace(' Agent', '')}<div className="small muted">{am[k].today} tasks</div></div>)}</div></Card>
+      {found && <Card title={`Agent Swarm Findings – ${found.runs.length} agents, ${found.findings.length} finding(s)`} icon={I.Sparkles} className="mb" right={<Btn sm ghost icon={I.X} onClick={() => setFound(null)}>Close</Btn>}>
+        <div className="grid g4 mb">{found.runs.map((r) => { const RI = iconOf(r.key); return <button key={r.key} className="statbox click-box act-in" style={{ textAlign: 'left' }} onClick={() => setPick(am[r.key])}><div className="l"><RI size={13} /> {r.name}</div><div className="v" style={{ color: r.count ? 'var(--yellow)' : 'var(--green)' }}>{r.count || '✓'}</div><div className="small muted">{r.checked}</div></button>; })}</div>
+      </Card>}
+      {pick && <AgentModal a={A.agents.find((x) => x.key === pick.key) || pick} onClose={() => setPick(null)} />}
       <div className="grid" style={{ gridTemplateColumns: '1.3fr 1fr' }}>
         <Card title="Agent Performance (Today)" icon={I.BarChart3}><table className="t"><thead><tr><th>Agent</th><th>Status</th><th>Today</th><th>7 Days</th><th>Accuracy</th><th>Trend</th><th>Last Action</th><th></th></tr></thead><tbody>{core.map((a) => <tr key={a.key}><td><a.Ic size={14} style={{ color: a.c }} /> {a.name}</td><td><Badge color={a.active ? 'green' : 'gray'}>{a.active ? 'Active' : 'Paused'}</Badge></td><td>{a.today}</td><td>{a.week}</td><td>{a.accuracy}%</td><td><Sparkline values={a.trend.map((t) => t.value)} color={a.c} /></td><td className="small muted">{a.last ? `${fmtTime(a.last.at)}` : '–'}</td><td><Toggle on={a.active} onClick={() => run(() => api.post(`/agents/${a.key}/toggle`), (r) => `${a.name} ${r.active ? 'activated' : 'paused'}`)} /></td></tr>)}</tbody></table></Card>
         <Card title="Agent Workload Trend (7 Days)" icon={I.TrendingUp}><LineChart series={[{ name: 'Tasks', color: '#22d3ee', values: total }]} labels={days.map((d) => fmtDay(d))} height={230} area /></Card>
@@ -107,6 +177,7 @@ export function AgentsManagement() {
           <p className="small muted">{a.desc}</p>
           <div className="grid g3 mb">{[['Today', a.today], ['7 Days', a.week], ['All time', a.total]].map(([l, v]) => <div key={l} className="statbox"><div className="l">{l}</div><div className="v">{v}</div></div>)}</div>
           <div className="row"><Ring value={a.accuracy} size={100} label={`${a.accuracy}%`} sub="Accuracy" color="#22c55e" /><div style={{ flex: 1 }}><div className="small muted">Activity – last 7 days</div><LineChart series={[{ name: a.name, color: '#22d3ee', values: a.trend.map((t) => t.value) }]} labels={a.trend.map((t) => fmtDay(t.label))} height={110} area /></div></div>
+          <h4>Live Findings</h4><AgentFindings key={a.key} k={a.key} max={260} />
           <h4>Recent Actions</h4><div className="col" style={{ gap: 6, maxHeight: 220, overflowY: 'auto' }}>{mine.map((x, i) => <div key={i} className="small"><span className="muted">{fmtDate(x.at)} {fmtTime(x.at)}</span> – {x.message}</div>)}{!mine.length && <Empty>No actions recorded</Empty>}</div>
           {CORE.some((c) => c[0] === a.key) && <Btn primary style={{ marginTop: 12 }} onClick={() => nav(`/agents/${a.key}`)}>Open Agent Workspace →</Btn>}
         </Card>

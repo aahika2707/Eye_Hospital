@@ -606,7 +606,7 @@ app.get('/api/agents', (req, res) => {
     const week = all.filter((x) => Date.now() - new Date(x.at) < 7 * 86400000);
     const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(Date.now() - (6 - i) * 86400000).toLocaleDateString('en-CA'); return { label: d, value: all.filter((x) => dayKey(x.at) === d).length }; });
     const warn = td.filter((x) => /⚠|fail|Review Required|abnormal/i.test(x.message)).length;
-    return { key: a.key, name: a.name, group: a.group, desc: a.desc, active: enabled[a.key] !== false, today: td.length, week: week.length, total: all.length, accuracy: td.length ? Math.round(1000 - (warn / td.length) * 100) / 10 : 100, last: all.at(-1) || null, trend: days };
+    return { key: a.key, name: a.name, group: a.group, desc: a.desc, active: enabled[a.key] !== false, lastRun: db.settings.agentRuns?.[a.key] || null, today: td.length, week: week.length, total: all.length, accuracy: td.length ? Math.round(1000 - (warn / td.length) * 100) / 10 : 100, last: all.at(-1) || null, trend: days };
   });
   const tasks = rows.reduce((s, r) => s + r.today, 0);
   res.json({ agents: rows, totals: { agents: rows.length, active: rows.filter((r) => r.active).length, tasksToday: tasks, minutesSaved: tasks * 3, patientsAssisted: new Set(db.activity.filter((x) => dayKey(x.at) === t && x.patientId).map((x) => x.patientId)).size }, recent: db.activity.slice(-15).reverse() });
@@ -615,6 +615,130 @@ app.post('/api/agents/:key/toggle', (req, res) => {
   const db = D(); db.settings.agents ||= {}; db.settings.agents[req.params.key] = db.settings.agents[req.params.key] === false;
   log('AI Orchestrator', `${AGENTS.find((a) => a.key === req.params.key)?.name} ${db.settings.agents[req.params.key] ? 'activated' : 'paused'}`);
   changed('settings', 'activity'); res.json({ active: db.settings.agents[req.params.key] });
+});
+
+// ---------- agent scans: each agent checks the live record → { checked, findings: [{ level, text, patientId, link }] } ----------
+const agentOn = (k) => (D().settings.agents || {})[k] !== false;
+const minsAgo = (iso) => Math.round((Date.now() - new Date(iso)) / 60000);
+const hm = (iso) => new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+const recentPatients = (tests, days) => [...new Set(D().diagnostics.filter((d) => tests.some((t) => d.test.startsWith(t)) && d.results && Date.now() - new Date(d.completedAt || d.createdAt) < days * 86400000).map((d) => d.patientId))];
+const stageWait = (stage, lim, link) => (v) => { const since = v.stageTimes?.[stage] || v.createdAt; const w = minsAgo(since); return w > lim ? { level: w > lim * 2 ? 'high' : 'warn', text: `${pname(v.patientId)} (${v.token}) waiting ${w} min for ${stage}`, patientId: v.patientId, link } : null; };
+const todays = (stage) => D().visits.filter((v) => v.date === today() && v.stage === stage);
+const EYE_SCANS = {
+  screening: () => {
+    const db = D(); const q = todays('screening'); const f = q.map(stageWait('screening', 20, '/agents/screening')).filter(Boolean);
+    db.screenings.filter((s) => dayKey(s.createdAt) === today()).forEach((s) => { const a = ai.screeningAnalysis(s); const v = find('visits', s.visitId); if (a?.urgent && v && STAGES.indexOf(v.stage) <= STAGES.indexOf('consultation')) f.push({ level: 'high', text: `${pname(s.patientId)} – urgent screening (${a.findings.filter((x) => x.level === 'high').map((x) => x.text).join('; ')}) – ${a.triage}`, patientId: s.patientId, link: '/agents/screening' }); });
+    return { checked: `${q.length} waiting for screening, ${db.screenings.filter((s) => dayKey(s.createdAt) === today()).length} screened today`, findings: f };
+  },
+  consultation: () => { const q = todays('consultation'); return { checked: `${q.length} patient(s) in consultation queue`, findings: q.map(stageWait('consultation', 30, '/agents/consultation')).filter(Boolean) }; },
+  retina: () => {
+    const ids = recentPatients(['OCT - Macula', 'Fundus', 'OCTA'], 120); const f = [];
+    ids.forEach((pid) => { const r = ai.retinaAnalysis(D(), pid); if (r && r.severity !== 'ok') f.push({ level: r.severity, text: `${pname(pid)} – ${r.headline}${r.dme && r.dme !== 'Absent' ? `, DME ${r.dme}` : ''} (progression risk ${r.progressionRisk})`, patientId: pid, link: "/agents/retina" }); });
+    return { checked: `${ids.length} patient(s) with retinal imaging (120 days)`, findings: f.sort((a, b) => (a.level === 'high' ? -1 : 1) - (b.level === 'high' ? -1 : 1)) };
+  },
+  glaucoma: () => {
+    const db = D(); const ids = [...new Set([...recentPatients(['OCT - RNFL', 'Visual Field'], 365), ...db.patients.filter((p) => (p.conditions || []).some((c) => /glaucoma|POAG|PACG/i.test(c))).map((p) => p.id)])]; const f = [];
+    ids.forEach((pid) => { const g = ai.glaucomaAnalysis(db, pid); if (!g) return; const tgt = g.target || db.settings.targetIop || 18; const cur = g.current || {}; const over = (cur.od > tgt || cur.os > tgt);
+      if (g.score >= 45 || over) f.push({ level: g.score >= 45 ? 'high' : 'warn', text: `${pname(pid)} – ${g.headline}${over ? ` (IOP ${cur.od}/${cur.os} > target ${tgt})` : ''}`, patientId: pid, link: "/agents/glaucoma" });
+      else if (!g.rnflSeries?.length) f.push({ level: 'info', text: `${pname(pid)} – no OCT RNFL on record, baseline scan due`, patientId: pid, link: "/agents/glaucoma" }); });
+    return { checked: `${ids.length} glaucoma / suspect patient(s)`, findings: f };
+  },
+  cataract: () => {
+    const list = D().surgeries.filter((s) => ['planned', 'scheduled'].includes(s.status) && /phaco|cataract|sics|iol/i.test(s.procedure)); const f = [];
+    list.forEach((s) => { const pend = Object.entries(s.checklist || {}).filter(([, v]) => !v).map(([k]) => k); if (pend.length) f.push({ level: s.status === 'scheduled' ? 'high' : 'warn', text: `${pname(s.patientId)} – ${s.procedure} (${s.eye}) ${s.status === 'scheduled' ? `on ${s.date} ${s.time}` : 'not yet scheduled'}: pending ${pend.join(', ')}`, patientId: s.patientId, link: "/agents/cataract" }); else if (!s.iol) f.push({ level: 'warn', text: `${pname(s.patientId)} – IOL not selected`, patientId: s.patientId, link: "/agents/cataract" }); });
+    return { checked: `${list.length} cataract case(s) planned / scheduled`, findings: f };
+  },
+  diagnostics: () => {
+    const open = D().diagnostics.filter((d) => d.status !== 'completed'); const f = [];
+    open.forEach((d) => { const h = minsAgo(d.createdAt) / 60; if (h > 1) f.push({ level: h > 4 ? 'high' : 'warn', text: `${d.test} for ${pname(d.patientId)} – ${d.status.replace('_', ' ')} for ${h >= 24 ? Math.round(h / 24) + ' day(s)' : Math.round(h) + ' h'}`, patientId: d.patientId, link: '/agents/diagnostics' }); });
+    return { checked: `${open.length} open investigation(s)`, findings: f };
+  },
+  pharmacy: () => {
+    const db = D(); const q = db.prescriptions.filter((r) => r.status === 'pending'); const f = [];
+    q.forEach((r) => { const s = ai.prescriptionSafety(db, r.patientId, r.items); if (!s.safe || s.issues.length) f.push({ level: s.safe ? 'warn' : 'high', text: `${r.id} – ${pname(r.patientId)}: ${s.verdict} (${s.issues.map((x) => x.text || x).join('; ')})`, patientId: r.patientId, link: '/agents/pharmacy' }); if (minsAgo(r.createdAt) > 30) f.push({ level: 'warn', text: `${r.id} – ${pname(r.patientId)} waiting ${minsAgo(r.createdAt) >= 120 ? Math.round(minsAgo(r.createdAt) / 60) + ' h' : minsAgo(r.createdAt) + ' min'} to be dispensed`, patientId: r.patientId, link: '/agents/pharmacy' }); });
+    return { checked: `${q.length} prescription(s) pending`, findings: f };
+  },
+  nursing: () => {
+    const db = D(); const adm = db.admissions.filter((a) => a.status === 'admitted'); const f = [];
+    adm.forEach((a) => { const v = (a.vitals || []).at(-1); const fl = v ? ai.vitalsCheck(v) : []; if (fl.length) f.push({ level: 'high', text: `${pname(a.patientId)} (${a.bedId}) – ${fl.join(', ')} at ${hm(v.at)}`, patientId: a.patientId, link: '/agents/nursing' }); if (!v || minsAgo(v.at) > 360) f.push({ level: 'warn', text: `${pname(a.patientId)} (${a.bedId}) – no vitals for ${v ? Math.round(minsAgo(v.at) / 60) + ' h' : 'this admission'}`, patientId: a.patientId, link: '/agents/nursing' }); });
+    db.nursingTasks.filter((t) => t.status === 'pending' && new Date(t.due) < Date.now() - 30 * 60000).forEach((t) => f.push({ level: 'warn', text: `Overdue task: ${t.title} – ${pname(t.patientId)} (${t.bedId}), due ${hm(t.due)}`, patientId: t.patientId, link: '/agents/nursing' }));
+    return { checked: `${adm.length} inpatient(s)`, findings: f };
+  },
+  discharge: () => {
+    const db = D(); const adm = db.admissions.filter((a) => a.status === 'admitted'); const f = [];
+    adm.forEach((a) => { const cl = a.dischargeChecklist || {}; const pend = Object.entries(cl).filter(([, v]) => !v).map(([k]) => k); const bill = db.invoices.find((i) => i.patientId === a.patientId && i.status === 'pending' && i.type === 'IP');
+      if (a.expectedDischarge && a.expectedDischarge <= today()) f.push({ level: pend.length ? 'warn' : 'info', text: `${pname(a.patientId)} (${a.bedId}) – discharge due ${a.expectedDischarge === today() ? 'today' : a.expectedDischarge}${pend.length ? `, pending: ${pend.join(', ')}` : ', checklist complete'}${bill ? `, bill ${inrTxt(bill.total)} unpaid` : ''}`, patientId: a.patientId, link: '/agents/discharge' }); });
+    return { checked: `${adm.length} inpatient(s)`, findings: f };
+  },
+  call: () => {
+    const db = D(); const ns = db.appointments.filter((a) => a.status === 'no_show' && a.date >= addDaysStr(-7) && !db.appointments.some((b) => b.patientId === a.patientId && b.date > a.date && ['booked', 'confirmed', 'checked_in', 'completed'].includes(b.status)));
+    return { checked: `${ns.length} no-show(s) in the last 7 days without a new booking`, findings: ns.slice(0, 25).map((a) => ({ level: 'warn', text: `Call ${pname(a.patientId)} – missed ${a.type} on ${a.date} ${a.time}, not rebooked`, patientId: a.patientId, link: '/appointments' })) };
+  },
+  appointment: () => {
+    const db = D(); const tm = db.appointments.filter((a) => a.date === addDaysStr(1) && a.status === 'booked'); const late = db.appointments.filter((a) => a.date === today() && ['booked', 'confirmed'].includes(a.status) && a.time && new Date(`${a.date}T${a.time}`) < Date.now() - 30 * 60000);
+    const f = late.map((a) => ({ level: 'warn', text: `${pname(a.patientId)} – ${a.time} ${a.type} today, not checked in`, patientId: a.patientId, link: '/appointments' }));
+    if (tm.length) f.push({ level: 'info', text: `${tm.length} appointment(s) tomorrow still unconfirmed – send reminders`, link: '/appointments' });
+    return { checked: `${tm.length} unconfirmed for tomorrow, ${late.length} late today`, findings: f };
+  },
+  surgery: () => {
+    const list = D().surgeries.filter((s) => s.status === 'scheduled' && s.date && s.date <= addDaysStr(1)); const f = [];
+    list.forEach((s) => { const pend = Object.entries(s.checklist || {}).filter(([, v]) => !v).map(([k]) => k); const at = new Date(`${s.date}T${s.time || '09:00'}`); if (pend.length) f.push({ level: at - Date.now() < 3 * 3600e3 ? 'high' : 'warn', text: `${s.procedure} (${s.eye}) – ${pname(s.patientId)} ${s.date} ${s.time}: ${pend.length} checklist item(s) pending`, patientId: s.patientId, link: '/surgery' }); if (at < Date.now() - 30 * 60000) f.push({ level: 'high', text: `${s.procedure} – ${pname(s.patientId)} is ${Math.round((Date.now() - at) / 60000)} min past its slot (${s.ot || 'no OT'})`, patientId: s.patientId, link: '/surgery' }); });
+    const planned = D().surgeries.filter((s) => s.status === 'planned' && !s.date).length; if (planned) f.push({ level: 'info', text: `${planned} planned surgery(ies) not yet given an OT date`, link: '/surgery' });
+    return { checked: `${list.length} case(s) today / tomorrow`, findings: f };
+  },
+  inventory: () => {
+    const inv = D().inventory; const f = [];
+    inv.filter((i) => i.stock <= i.minLevel).forEach((i) => f.push({ level: i.stock <= i.minLevel / 2 ? 'high' : 'warn', text: `Low stock: ${i.name} – ${i.stock} ${i.unit} (min ${i.minLevel})`, link: '/inventory' }));
+    inv.filter((i) => i.expiry && new Date(i.expiry) - Date.now() < 60 * 86400000).forEach((i) => { const d = Math.round((new Date(i.expiry) - Date.now()) / 86400000); f.push({ level: d < 0 ? 'high' : 'info', text: `${i.name} (batch ${i.batch}) – ${d < 0 ? 'expired' : `expires in ${d} day(s)`}`, link: '/inventory' }); });
+    return { checked: `${inv.length} stock item(s)`, findings: f };
+  },
+  revenue: () => {
+    const db = D(); const pend = db.invoices.filter((i) => i.status === 'pending'); const f = [];
+    const due = (i) => i.total - (i.payments || []).reduce((s, p) => s + p.amount, 0);
+    pend.filter((i) => minsAgo(i.createdAt) > 120).sort((a, b) => due(b) - due(a)).slice(0, 10).forEach((i) => f.push({ level: due(i) > 20000 ? 'high' : 'warn', text: `${i.id} – ${pname(i.patientId)}: ${inrTxt(due(i))} unpaid for ${minsAgo(i.createdAt) >= 2880 ? Math.round(minsAgo(i.createdAt) / 1440) + ' day(s)' : Math.round(minsAgo(i.createdAt) / 60) + ' h'}`, patientId: i.patientId, link: '/billing' }));
+    db.visits.filter((v) => v.date === today() && v.stage === 'completed' && !db.invoices.some((i) => i.visitId === v.id)).forEach((v) => f.push({ level: 'warn', text: `Missed billing: ${pname(v.patientId)} (${v.token}) visit completed without an invoice`, patientId: v.patientId, link: '/billing' }));
+    return { checked: `${pend.length} pending invoice(s) – ${inrTxt(pend.reduce((s, i) => s + due(i), 0))} outstanding`, findings: f };
+  },
+  engagement: () => {
+    const db = D(); const post = db.surgeries.filter((s) => s.status === 'completed' && Date.now() - new Date(s.endTime || s.startTime || s.date) < 14 * 86400000);
+    const f = post.filter((s) => !db.appointments.some((a) => a.patientId === s.patientId && a.date >= today() && ['booked', 'confirmed'].includes(a.status))).map((s) => ({ level: 'warn', text: `${pname(s.patientId)} – post-op ${s.procedure} (${s.eye}), no follow-up booked`, patientId: s.patientId, link: '/appointments' }));
+    return { checked: `${post.length} post-op patient(s) in the last 14 days`, findings: f };
+  },
+  claims: () => {
+    const db = D(); const open = db.claims.filter((c) => !['settled', 'rejected', 'approved'].includes(c.status)); const f = open.filter((c) => minsAgo(c.createdAt) > 24 * 60).map((c) => ({ level: 'warn', text: `${c.id} – ${pname(c.patientId)} (${c.insurer}) ${c.status} for ${Math.round(minsAgo(c.createdAt) / 1440)} day(s)`, patientId: c.patientId, link: '/billing' }));
+    open.filter((c) => minsAgo(c.createdAt) <= 24 * 60).forEach((c) => f.push({ level: 'info', text: `${c.id} – ${pname(c.patientId)} (${c.insurer}) ${c.status}: ${inrTxt(c.amount)} – documents to validate`, patientId: c.patientId, link: '/billing' }));
+    return { checked: `${open.length} open claim(s)`, findings: f };
+  },
+};
+function inrTxt(n) { return '₹' + Math.round(n || 0).toLocaleString('en-IN'); }
+function addDaysStr(n) { return new Date(Date.now() + n * 86400000).toLocaleDateString('en-CA'); }
+function runEyeAgent(key) {
+  const a = AGENTS.find((x) => x.key === key); const r = EYE_SCANS[key](); const high = r.findings.filter((x) => x.level === 'high').length;
+  log(a.name, r.findings.length ? `Scan: ${r.checked} – ${r.findings.length} finding(s)${high ? `, ${high} urgent` : ''}. ${r.findings[0].text}` : `Scan: ${r.checked} – all clear`, r.findings.length === 1 ? r.findings[0].patientId : undefined);
+  const db = D(); db.settings.agentRuns ||= {}; db.settings.agentRuns[key] = { at: nowIso(), findings: r.findings.length, high };
+  return { key, name: a.name, ...r, at: nowIso() };
+}
+app.get('/api/agents/:key/scan', (req, res) => { const a = AGENTS.find((x) => x.key === req.params.key); if (!a || !EYE_SCANS[a.key]) return res.status(404).json({ error: 'Unknown agent' }); res.json({ key: a.key, name: a.name, enabled: agentOn(a.key), ...EYE_SCANS[a.key](), last: D().settings.agentRuns?.[a.key] || null }); });
+app.post('/api/agents/run', (req, res) => {
+  const runs = AGENTS.filter((a) => agentOn(a.key)).map((a) => runEyeAgent(a.key));
+  const all = runs.flatMap((r) => r.findings.map((x) => ({ ...x, agent: r.name, key: r.key })));
+  log('AI Orchestrator', `Agent swarm run – ${runs.length} agent(s), ${all.length} finding(s)`);
+  changed('activity', 'settings'); res.json({ runs: runs.map((r) => ({ key: r.key, name: r.name, checked: r.checked, count: r.findings.length })), findings: all });
+});
+app.post('/api/agents/:key/run', (req, res) => {
+  const a = AGENTS.find((x) => x.key === req.params.key); if (!a || !EYE_SCANS[a.key]) return res.status(404).json({ error: 'Unknown agent' });
+  if (!agentOn(a.key)) return res.status(409).json({ error: `${a.name} is paused – activate it first` });
+  const r = runEyeAgent(a.key); changed('activity', 'settings'); res.json(r);
+});
+// Paused clinical agents stop giving advice on their workspaces (drug-safety checks always stay on).
+const EYE_AGENT_FN = { screeningAnalysis: 'screening', glaucomaAnalysis: 'glaucoma', retinaAnalysis: 'retina', cataractAnalysis: 'cataract', diagnosticInsights: 'diagnostics', consultSuggestions: 'consultation' };
+Object.entries(EYE_AGENT_FN).forEach(([fn, key]) => {
+  const orig = ai[fn]; if (typeof orig !== 'function') return;
+  ai[fn] = (...args) => {
+    const out = orig(...args); if (!out || agentOn(key)) return out;
+    const msg = `${AGENTS.find((a) => a.key === key).name} is paused – activate it in AI Agents Management`;
+    return { ...out, paused: true, findings: [{ level: 'info', text: msg }], ...(out.recommendations ? { recommendations: [] } : {}), ...(out.analysis ? { analysis: [msg], diagnoses: [], orders: [] } : {}) };
+  };
 });
 
 // ---------- AI hospital assistant (answers computed from live data) ----------
