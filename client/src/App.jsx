@@ -120,7 +120,7 @@ function TopBar({ onMenu }) {
 function UserMenu() {
   const { user } = useApp(); const nav = useNavigate(); const [open, setOpen] = useState(false);
   const ref = useRef();
-  useEffect(() => { const h = (e) => !ref.current?.contains(e.target) && setOpen(false); document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h); }, []);
+  useEffect(() => { const h = (e) => !ref.current?.contains(e.target) && setOpen(false); document.addEventListener('pointerdown', h); return () => document.removeEventListener('pointerdown', h); }, []);
   return (
     <div ref={ref} style={{ position: 'relative' }}>
       <div className="user" style={{ cursor: 'pointer' }} onClick={() => setOpen(!open)}><Avatar name={user.name} size={38} /><div><b>{user.name}</b><small>{user.roleLabel}</small></div><I.ChevronDown size={16} /></div>
