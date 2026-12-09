@@ -17,6 +17,11 @@ import * as Vt from './pages/VisionTests';
 
 export const NAV = [
   { items: [['/', 'Command Center', I.Home, Cmd.CommandCenter], ['/analytics', 'Analytics', I.BarChart3, Cmd.Analytics]] },
+  { title: 'Patient Management', items: [['/frontdesk', 'Token Counter', I.Ticket, Tk.FrontDesk], ['/calls', 'Call Queue', I.Megaphone, Tk.CallQueue], ['/registration', 'Patient Registration', I.UserPlus, Pt.Registration], ['/patient360', 'Patient 360', I.User, Pt.Patient360], ['/appointments', 'Appointments', I.CalendarDays, Pt.Appointments], ['/queue', 'OP Queue', I.ListOrdered, Pt.OPQueue], ['/journey', 'Patient Journey', I.Route, Pt.Journey]] },
+  { title: 'Eye Care', items: [['/vision-tests', 'Digital Eye Tests', I.MonitorSmartphone, Vt.VisionTests], ['/screening', 'Vision Screening', I.Eye, Cl.Screening], ['/refraction', 'Refraction', I.Glasses, Cl.Refraction], ['/consultation', 'Consultation', I.Stethoscope, Cl.Consultation], ['/diagnostics', 'Diagnostics', I.FileImage, Cl.Diagnostics], ['/retina', 'Retina Intelligence', I.ScanEye, Sp.Retina, true], ['/glaucoma', 'Glaucoma Monitoring', I.Eye, Sp.Glaucoma, true], ['/surgery', 'Surgery Management', I.Scissors, Sg.SurgeryMgmt]] },
+  { title: 'Surgery & IP', items: [['/ot', 'OT Management', I.Syringe, Sg.OT], ['/ip', 'IP Management', I.BedDouble, Sg.IP], ['/nursing', 'Nursing', I.HeartPulse, Sg.Nursing]] },
+  { title: 'Operations', items: [['/pharmacy', 'Pharmacy', I.Pill, Op.Pharmacy], ['/optical', 'Optical Management', I.Glasses, Op.Optical], ['/billing', 'Billing & Insurance', I.Receipt, Op.Billing], ['/inventory', 'Inventory & Purchase', I.Package, Op.Inventory]] },
+  { title: 'Intelligence', items: [['/ai', 'AI Command Center', I.BrainCircuit, Cmd.AICommandCenter], ['/agents/manage', 'AI Agents', I.Bot, Ag.AgentsManagement], ['/voice', 'Voice & Communication', I.MessageSquare, Ad.Voice], ['/knowledge', 'Clinical Knowledge', I.BookOpen, Ad.Knowledge]] },
   { title: 'AI Agents', items: [
     ['/agents', 'AI Agents Hub', I.Bot, Ag.AgentsHub],
     ['/agents/screening', 'Screening Agent', I.Eye, Ag.ScreeningAgent], ['/agents/consultation', 'Consultation Agent', I.Stethoscope, Ag.ConsultationAgent],
@@ -24,11 +29,6 @@ export const NAV = [
     ['/agents/cataract', 'Cataract Agent', I.CircleDot, Ag.CataractAgent], ['/agents/diagnostics', 'Diagnostics Agent', I.FileImage, Ag.DiagnosticsAgent],
     ['/agents/pharmacy', 'Pharmacy Agent', I.Pill, Ag.PharmacyAgent], ['/agents/nursing', 'Nursing Agent', I.ClipboardCheck, Ag.NursingAgent],
     ['/agents/discharge', 'Discharge Agent', I.DoorOpen, Ag.DischargeAgent]] },
-  { title: 'Patient Management', items: [['/frontdesk', 'Token Counter', I.Ticket, Tk.FrontDesk], ['/calls', 'Call Queue', I.Megaphone, Tk.CallQueue], ['/registration', 'Patient Registration', I.UserPlus, Pt.Registration], ['/patient360', 'Patient 360', I.User, Pt.Patient360], ['/appointments', 'Appointments', I.CalendarDays, Pt.Appointments], ['/queue', 'OP Queue', I.ListOrdered, Pt.OPQueue], ['/journey', 'Patient Journey', I.Route, Pt.Journey]] },
-  { title: 'Eye Care', items: [['/vision-tests', 'Digital Eye Tests', I.MonitorSmartphone, Vt.VisionTests], ['/screening', 'Vision Screening', I.Eye, Cl.Screening], ['/refraction', 'Refraction', I.Glasses, Cl.Refraction], ['/consultation', 'Consultation', I.Stethoscope, Cl.Consultation], ['/diagnostics', 'Diagnostics', I.FileImage, Cl.Diagnostics], ['/retina', 'Retina Intelligence', I.ScanEye, Sp.Retina, true], ['/glaucoma', 'Glaucoma Monitoring', I.Eye, Sp.Glaucoma, true], ['/surgery', 'Surgery Management', I.Scissors, Sg.SurgeryMgmt]] },
-  { title: 'Surgery & IP', items: [['/ot', 'OT Management', I.Syringe, Sg.OT], ['/ip', 'IP Management', I.BedDouble, Sg.IP], ['/nursing', 'Nursing', I.HeartPulse, Sg.Nursing]] },
-  { title: 'Operations', items: [['/pharmacy', 'Pharmacy', I.Pill, Op.Pharmacy], ['/optical', 'Optical Management', I.Glasses, Op.Optical], ['/billing', 'Billing & Insurance', I.Receipt, Op.Billing], ['/inventory', 'Inventory & Purchase', I.Package, Op.Inventory]] },
-  { title: 'Intelligence', items: [['/ai', 'AI Command Center', I.BrainCircuit, Cmd.AICommandCenter], ['/agents/manage', 'AI Agents', I.Bot, Ag.AgentsManagement], ['/voice', 'Voice & Communication', I.MessageSquare, Ad.Voice], ['/knowledge', 'Clinical Knowledge', I.BookOpen, Ad.Knowledge]] },
   { title: 'Administration', items: [['/staff', 'Staff Management', I.Users, Ad.Staff], ['/reports', 'Reports', I.FileText, Ad.Reports], ['/devices', 'Device Integration', I.Cpu, Ad.Devices], ['/settings', 'Settings', I.Settings, Ad.SettingsPage], ['/audit', 'Audit Center', I.ShieldCheck, Ad.Audit]] },
 ];
 
