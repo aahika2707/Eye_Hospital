@@ -8,6 +8,7 @@ import { Fundus, OctScan, EyePhoto, RnflMap } from '../components/imaging';
 import { usePatient, Toggle, STAGE_LABEL } from './Patients';
 import { useScreeningForm, useConsult, RxEditor, useStageCandidates, TestImage, NewInvestigation, TESTS, VA } from './Clinical';
 import { RetinaView, GlaucomaView, usePatientWith } from './Specialty';
+import { ResultEntry } from './Results';
 import { NursingView, useIP, NewSurgeryModal } from './Surgery';
 import { PharmacyView } from './Ops';
 
@@ -352,6 +353,7 @@ export function CataractAgent() {
 /* ---------------------------------------------------------------- Diagnostics Agent */
 export function DiagnosticsAgent() {
   const [d, id, setId] = usePatient();
+  const [entry, setEntry] = useState(null);
   const { run } = useApp();
   const nav = useNavigate();
   const [all] = useApi('/diagnostics', { interval: 20000 });
@@ -373,11 +375,12 @@ export function DiagnosticsAgent() {
         <Btn icon={I.Plus} onClick={() => setNewI(true)}>New Investigation</Btn>
         <Btn icon={I.FileImage} onClick={() => nav('/diagnostics')}>Diagnostics Workspace</Btn>
       </PageHead>
+      {entry && <ResultEntry test={entry} onClose={() => setEntry(null)} onDone={() => setView(entry.id)} />}
       {newI && <NewInvestigation patientId={id} onClose={() => setNewI(false)} />}
       <div className="grid g4 mb"><Kpi icon={I.ListOrdered} label="Pending Tests" value={pending.length} color="var(--yellow)" /><Kpi icon={I.Loader} label="In Progress" value={pending.filter((x) => x.status === 'in_progress').length} /><Kpi icon={I.CheckCircle2} label="Completed Today" value={todayDone} color="var(--green)" /><Kpi icon={I.Target} label="AI Confidence" value={ai ? `${ai.diagnostics.confidence}%` : '–'} /></div>
       <PatientBar patient={d.patient} extra={[['Ordered', open.length], ['Completed', tests.length - open.length], ['Conditions', d.patient.conditions.join(', ') || 'None']]} onChange={setId} candidates={[...new Set(pending.map((x) => x.patientId))].map((pid) => ({ ...pm[pid], sub: pending.filter((x) => x.patientId === pid).map((x) => x.test).join(', ') })).filter((x) => x.id)} />
       <div className="grid mb" style={{ gridTemplateColumns: '1.1fr 1.4fr 1fr' }}>
-        <Card title="Ordered Investigations" icon={I.ClipboardList}>{open.length ? <div className="col" style={{ gap: 8 }}>{open.map((t) => <div key={t.id} className="test-tile"><div style={{ flex: 1 }}><b>{t.test}</b><div className="small muted">{t.id} · ordered {fmtTime(t.createdAt)}</div></div><Badge s={t.status}>{t.status === 'in_progress' ? 'In Progress' : 'Ordered'}</Badge>{t.status === 'ordered' ? <Btn sm onClick={() => setStatus(t, 'in_progress')}>Start</Btn> : <Btn sm primary onClick={() => setStatus(t, 'completed')}>Complete</Btn>}</div>)}</div> : <Empty>No pending investigations</Empty>}<h4>Test Workflow</h4><Steps steps={['Ordered', 'Patient Prepared', 'Test Performed', 'AI Analysis', 'Reported']} current={!tests.length ? 0 : open.some((x) => x.status === 'in_progress') ? 2 : open.length ? 1 : 5} /></Card>
+        <Card title="Ordered Investigations" icon={I.ClipboardList}>{open.length ? <div className="col" style={{ gap: 8 }}>{open.map((t) => <div key={t.id} className="test-tile"><div style={{ flex: 1 }}><b>{t.test}</b><div className="small muted">{t.id} · ordered {fmtTime(t.createdAt)}</div></div><Badge s={t.status}>{t.status === 'in_progress' ? 'In Progress' : 'Ordered'}</Badge>{t.status === 'ordered' ? <Btn sm onClick={() => setStatus(t, 'in_progress')}>Start</Btn> : <Btn sm primary onClick={() => setEntry(t)}>Enter Results</Btn>}</div>)}</div> : <Empty>No pending investigations</Empty>}<h4>Test Workflow</h4><Steps steps={['Ordered', 'Patient Prepared', 'Test Performed', 'AI Analysis', 'Reported']} current={!tests.length ? 0 : open.some((x) => x.status === 'in_progress') ? 2 : open.length ? 1 : 5} /></Card>
         <Card title="Imaging" icon={I.FileImage} right={shown && <Badge color="blue">{shown.test}</Badge>}>{shown ? <><div className="grid g2">{['od', 'os'].map((e) => <div key={e}><div className="small muted mb">{e.toUpperCase()}</div><TestImage x={shown} eye={e} h={150} /></div>)}</div>{shown.test === 'OCT - RNFL' && <div className="row mt" style={{ justifyContent: 'space-around' }}><RnflMap q={shown.results.od} size={110} /><RnflMap q={shown.results.os} size={110} /></div>}<div className="row wrap mt" style={{ gap: 6 }}>{done.map((x) => <button key={x.id} className={`thumb ${shown.id === x.id ? 'on' : ''}`} onClick={() => setView(x.id)}>{x.test}<div className="small muted">{fmtDay(x.completedAt)}</div></button>)}</div></> : <Empty>No completed imaging</Empty>}</Card>
         <Card title="AI Analysis & Impression" icon="ai" glow>{ai ? <>{ai.diagnostics.findings.map((x, i) => <Finding key={i} level={x.level}>{x.text}</Finding>)}{!ai.diagnostics.findings.length && <Empty>No results to analyse</Empty>}{ai.diagnostics.impression.length > 0 && <div className="alert-box mt"><h4><I.Target size={16} />Impression</h4>{ai.diagnostics.impression.map((x) => <div key={x} className="small">• {x}</div>)}</div>}</> : <Loading />}</Card>
       </div>

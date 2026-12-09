@@ -5,10 +5,11 @@ const fs = require('fs');
 const store = require('./db');
 const ai = require('./ai');
 const auth = require('./auth');
+const resultsSchema = require('./results');
 
 const app = express();
 app.use(cors());
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '8mb' })); // machine report attachments (PDF / image) travel as base64
 app.get('/api/health', (req, res) => res.json({ ok: true }));
 app.use(auth.middleware);
 auth.routes(app);
@@ -295,6 +296,40 @@ app.post('/api/screenings', (req, res) => {
   log('Screening Agent', `Screening analysed – ${b.patientId}: ${s.analysis.risk} risk${s.analysis.referrals.length ? ' → ' + s.analysis.referrals.join(', ') : ''}`, b.patientId);
   changed('screenings', 'visits', 'activity'); res.status(201).json(s);
 });
+// ---------- digital eye tests (on-screen charts) ----------
+// Results from the on-screen charts are merged into today's screening, so the Screening page and its AI see them.
+const VA_OK = ['6/5', '6/6', '6/9', '6/12', '6/18', '6/24', '6/36', '6/60', 'CF', 'HM', 'PL', 'NPL'];
+// Patient chart screen on another device: the control page posts what to show; the chart polls it (letters only, no patient data).
+const chartRooms = new Map();
+app.post('/api/chart-state', (req, res) => {
+  const room = String(req.body.room || '').toUpperCase(); if (!/^[A-Z0-9]{4,12}$/.test(room)) return err(res, 400, 'Bad room');
+  const st = req.body.state || {}; const c = st.cal || {}; const safe = { test: String(st.test || 'idle').slice(0, 20), cal: { pxPerMm: Math.min(20, Math.max(1, +c.pxPerMm || 3.78)), distM: Math.min(8, Math.max(1, +c.distM || 3)), mirror: !!c.mirror }, type: ['letters', 'E', 'numbers'].includes(st.type) ? st.type : 'letters', line: /^6\/\d+$/.test(st.line) ? st.line : '6/60', chars: Array.isArray(st.chars) ? st.chars.slice(0, 8).map((c) => String(c).slice(0, 1)) : undefined, lang: st.lang === 'ta' ? 'ta' : 'en', plate: Math.min(20, Math.max(0, +st.plate || 0)) };
+  chartRooms.set(room, { state: safe, at: nowIso() });
+  if (chartRooms.size > 300) chartRooms.delete(chartRooms.keys().next().value);
+  res.json({ ok: true });
+});
+app.get('/api/chart-state', (req, res) => { const r = chartRooms.get(String(req.query.room || '').toUpperCase()); r ? res.json(r) : err(res, 404, 'No chart yet'); });
+app.post('/api/vision-tests', (req, res) => {
+  const db = D(); const b = req.body || {}; const p = find('patients', b.patientId);
+  if (!p) return err(res, 404, 'Patient not found');
+  const v = b.visitId ? find('visits', b.visitId) : activeVisitOf(p.id);
+  let s = [...db.screenings].reverse().find((x) => x.patientId === p.id && ((v && x.visitId === v.id) || dayKey(x.createdAt) === today()));
+  if (!s) {
+    s = { patientId: p.id, visitId: v?.id || null, va: { unaided: { od: '', os: '' }, pinhole: { od: '', os: '' }, glasses: { od: '', os: '' } }, iop: { od: null, os: null }, autoRef: { od: { sph: null, cyl: null, axis: null }, os: { sph: null, cyl: null, axis: null } }, pachy: { od: null, os: null }, anterior: { cornea: 'Clear', lens: 'Clear' }, colorVision: '', pupil: '', notes: '', nextAction: 'consult', id: store.nextId('screening', 'SCR'), createdAt: nowIso(), draft: true };
+    db.screenings.push(s);
+  }
+  for (const k of ['unaided', 'pinhole', 'glasses']) for (const e of ['od', 'os']) {
+    const val = b.va?.[k]?.[e]; if (val == null || val === '') continue;
+    if (!VA_OK.includes(val)) return err(res, 400, `Unknown visual acuity "${val}"`);
+    s.va[k] = s.va[k] || {}; s.va[k][e] = val;
+  }
+  if (b.colorVision) s.colorVision = String(b.colorVision).slice(0, 60);
+  s.digital = { ...(s.digital || {}), ...(b.digital || {}), at: nowIso(), by: auth.currentUser()?.name || null };
+  s.analysis = ai.screeningAnalysis(s);
+  const done = Object.keys(b.digital || {}).concat(b.va ? ['visual acuity'] : []);
+  log('Screening Agent', `Digital eye tests saved (${done.join(', ') || 'none'}) – ${p.id}: ${s.analysis.risk} risk`, p.id);
+  changed('screenings', 'activity'); res.json(s);
+});
 app.post('/api/refractions', (req, res) => {
   const b = req.body; const v = b.visitId ? find('visits', b.visitId) : activeVisitOf(b.patientId);
   const r = { ...b, id: store.nextId('refr', 'RF'), visitId: v?.id || null, createdAt: nowIso() };
@@ -341,15 +376,41 @@ app.post('/api/diagnostics', (req, res) => {
   log('Diagnostics Agent', `${created.length} investigation(s) ordered – ${pname(b.patientId)}`, b.patientId);
   changed('diagnostics', 'invoices', 'activity'); res.status(201).json(created);
 });
+app.get('/api/diagnostic-schema', (req, res) => res.json(resultsSchema.SCHEMA));
+app.get('/api/diagnostics/:id/report', (req, res) => {
+  const r = (D().reports || []).find((x) => x.diagId === req.params.id); if (!r) return err(res, 404, 'No report attached');
+  const buf = Buffer.from(r.data.split(',')[1], 'base64');
+  res.set({ 'Content-Type': r.type, 'Content-Disposition': `inline; filename="${r.name.replace(/[^\w. -]/g, '_')}"` }); res.send(buf);
+});
 app.post('/api/diagnostics/:id/status', (req, res) => {
   const db = D(); const d = find('diagnostics', req.params.id); if (!d) return err(res, 404, 'Not found');
-  d.status = req.body.status;
+  const b = req.body || {};
+  if (!['ordered', 'in_progress', 'completed'].includes(b.status)) return err(res, 400, 'Unknown status');
+  let results = null;
+  if (b.status === 'completed') {
+    // Results must come from the machine report. Demo values are allowed only when asked for explicitly and are marked as such.
+    if (b.demo === true) results = ai.simulateResults(db, d.test, d.patientId);
+    else { const c = resultsSchema.clean(d.test, b.results); if (c.errors) return res.status(400).json({ error: c.errors[0], errors: c.errors }); results = c.results; }
+    if (b.report) {
+      const r = b.report; const m = /^data:([\w/+.-]+);base64,/.exec(r.data || '');
+      if (!m || !/^(application\/pdf|image\/(png|jpe?g|webp))$/.test(m[1])) return err(res, 400, 'Report must be a PDF or an image (PNG / JPG)');
+      if (r.data.length > 7.5 * 1024 * 1024) return err(res, 400, 'Report file is too large (max 5 MB)');
+      db.reports = db.reports || [];
+      db.reports = db.reports.filter((x) => x.diagId !== d.id);
+      db.reports.push({ id: store.nextId('report', 'RPT'), diagId: d.id, patientId: d.patientId, name: String(r.name || 'report').slice(0, 120), type: m[1], data: r.data, at: nowIso() });
+      d.report = { name: String(r.name || 'report').slice(0, 120), type: m[1] };
+    }
+  }
+  d.status = b.status;
   if (d.status === 'in_progress') d.startedAt = nowIso();
   if (d.status === 'completed') {
-    d.results = req.body.results || ai.simulateResults(db, d.test, d.patientId);
+    d.results = results;
+    d.source = b.demo === true ? 'demo' : 'manual';
+    d.enteredBy = auth.currentUser()?.name || null;
+    d.remarks = String(b.remarks || '').slice(0, 1000);
     d.completedAt = nowIso();
     const ins = ai.diagnosticInsights(db, d.patientId);
-    log('Diagnostics Agent', `${d.test} completed & AI-analysed – ${pname(d.patientId)}`, d.patientId);
+    log('Diagnostics Agent', `${d.test} ${d.source === 'demo' ? 'completed with DEMO values' : 'results entered'} & AI-analysed – ${pname(d.patientId)}`, d.patientId);
     if (/RNFL|Visual Field/.test(d.test)) { const g = ai.glaucomaAnalysis(db, d.patientId); if (g) log('Glaucoma Agent', `Glaucoma risk ${g.score}% (${g.label}) – ${d.patientId}`, d.patientId); }
     if (/Macula|Fundus/.test(d.test)) { const r = ai.retinaAnalysis(db, d.patientId); if (r) log('Retina Agent', `${r.headline} – ${d.patientId}`, d.patientId); }
     const v = d.visitId && find('visits', d.visitId);

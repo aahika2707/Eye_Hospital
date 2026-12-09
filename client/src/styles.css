@@ -580,3 +580,5 @@ button, a, [role='button'], .chip, .click-row, .click-box, .slot, .thumb, .test-
 .tvd-tap { position: fixed; bottom: 1.2vw; left: 50%; transform: translateX(-50%); background: rgba(10, 30, 52, 0.9); border: 1px solid rgba(56, 189, 248, 0.4); padding: 0.6vw 1.4vw; border-radius: 99px; font-size: 1.2vw; display: flex; gap: 0.6vw; align-items: center; }
 @keyframes tvpulse { 50% { transform: scale(1.04); } }
 .tvd-recent { display: flex; gap: 0.8vw; margin-top: 1.6vw; flex-wrap: wrap; justify-content: center; } .tvd-recent span { font-size: 1.8vw; font-weight: 800; color: #cbd5e1; border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 0.8vw; padding: 0.2vw 0.9vw; display: flex; flex-direction: column; align-items: center; } .tvd-recent small { font-size: 0.85vw; font-weight: 500; color: #8aa4bf; }
+
+.inp.bad-inp, input.bad-inp { border-color: var(--red) !important; box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.25); }

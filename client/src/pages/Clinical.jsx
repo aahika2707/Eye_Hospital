@@ -6,6 +6,7 @@ import { PageHead, Card, Badge, Btn, Finding, Loading, Empty, Seg, Tabs, Input, 
 import { LineChart, Legend } from '../components/charts';
 import { Fundus, OctScan, RnflMap, VisualField, TopoMap, UbmScan } from '../components/imaging';
 import { usePatient, resultText, STAGE_LABEL } from './Patients';
+import { ResultEntry, openReport } from './Results';
 
 export const clone = (o) => JSON.parse(JSON.stringify(o));
 export function setPath(obj, path, v) { const o = clone(obj); const ks = path.split('.'); let c = o; ks.slice(0, -1).forEach((k) => { c[k] ||= {}; c = c[k]; }); c[ks.at(-1)] = v; return o; }
@@ -31,12 +32,12 @@ export function useScreeningForm(d) {
   const today = d?.screenings.find((s) => s.createdAt.slice(0, 10) === todayStr() || (d.activeVisit && s.visitId === d.activeVisit.id));
   const [f, setF] = useState(BLANK_SCR);
   const key = d?.patient.id + (today?.id || '');
-  useEffect(() => { if (d) setF(today ? { ...BLANK_SCR, ...clone(today) } : clone(BLANK_SCR)); }, [key]); // eslint-disable-line
+  useEffect(() => { if (!d) return; if (!today) return setF(clone(BLANK_SCR)); const t = clone(today); const blank = (x) => (x == null ? '' : x); setF({ ...BLANK_SCR, ...t, va: { ...clone(BLANK_SCR.va), ...(t.va || {}) }, iop: { od: blank(t.iop?.od), os: blank(t.iop?.os) }, pachy: { od: blank(t.pachy?.od), os: blank(t.pachy?.os) }, autoRef: { od: { sph: blank(t.autoRef?.od?.sph), cyl: blank(t.autoRef?.od?.cyl), axis: blank(t.autoRef?.od?.axis) }, os: { sph: blank(t.autoRef?.os?.sph), cyl: blank(t.autoRef?.os?.cyl), axis: blank(t.autoRef?.os?.axis) } }, anterior: { ...BLANK_SCR.anterior, ...(t.anterior || {}) } }); }, [key]); // eslint-disable-line
   const [analysis, setAnalysis] = useState(null);
   useEffect(() => { const t = setTimeout(() => { const n = (x) => (x === '' ? undefined : +x); api.post('/ai/screening', { ...f, iop: { od: n(f.iop.od), os: n(f.iop.os) }, pachy: f.pachy.od ? { od: +f.pachy.od, os: +f.pachy.os } : null, autoRef: { od: { ...f.autoRef.od, sph: +f.autoRef.od.sph || 0, cyl: +f.autoRef.od.cyl || 0 }, os: { ...f.autoRef.os, sph: +f.autoRef.os.sph || 0, cyl: +f.autoRef.os.cyl || 0 } } }).then(setAnalysis).catch(() => {}); }, 300); return () => clearTimeout(t); }, [f]);
   const set = (path) => (v) => setF((o) => setPath(o, path, v));
   const done = { verify: !!d, va: !!(f.va.unaided.od && f.va.unaided.os), ref: f.autoRef.od.sph !== '' && f.autoRef.os.sph !== '', iop: f.iop.od !== '' && f.iop.os !== '', ant: !!f.pupil, color: !!f.colorVision, extra: f.pachy.od !== '' };
-  const payload = (complete) => { const n = (x) => (x === '' || x == null ? null : +x); return { patientId: d.patient.id, visitId: d.activeVisit?.id, va: f.va, iop: { od: n(f.iop.od), os: n(f.iop.os) }, autoRef: { od: { sph: n(f.autoRef.od.sph), cyl: n(f.autoRef.od.cyl), axis: n(f.autoRef.od.axis) }, os: { sph: n(f.autoRef.os.sph), cyl: n(f.autoRef.os.cyl), axis: n(f.autoRef.os.axis) } }, pachy: f.pachy.od !== '' ? { od: n(f.pachy.od), os: n(f.pachy.os) } : null, anterior: f.anterior, colorVision: f.colorVision, pupil: f.pupil, notes: f.notes, complete }; };
+  const payload = (complete) => { const n = (x) => (x === '' || x == null ? null : +x); return { patientId: d.patient.id, visitId: d.activeVisit?.id, digital: f.digital, va: f.va, iop: { od: n(f.iop.od), os: n(f.iop.os) }, autoRef: { od: { sph: n(f.autoRef.od.sph), cyl: n(f.autoRef.od.cyl), axis: n(f.autoRef.od.axis) }, os: { sph: n(f.autoRef.os.sph), cyl: n(f.autoRef.os.cyl), axis: n(f.autoRef.os.axis) } }, pachy: f.pachy.od !== '' ? { od: n(f.pachy.od), os: n(f.pachy.os) } : null, anterior: f.anterior, colorVision: f.colorVision, pupil: f.pupil, notes: f.notes, complete }; };
   return { f, set, analysis, done, payload, existing: today };
 }
 const vaSel = (value, onChange) => <select className="inp sm-inp" value={value || ''} onChange={(e) => onChange(e.target.value)}><option value="">–</option>{VA.map((v) => <option key={v}>{v}</option>)}</select>;
@@ -58,6 +59,7 @@ export function Screening() {
   return (
     <>
       <PageHead icon={I.Eye} title="Vision Screening" sub="Comprehensive pre-consultation eye assessment & vision tests">
+        <Btn icon={I.MonitorSmartphone} onClick={() => nav('/vision-tests')}>Digital Eye Tests</Btn>
         <Btn icon={I.FileText} onClick={() => nav('/patient360')}>Previous Reports</Btn>
         <Btn icon={I.FileImage} onClick={() => nav('/diagnostics')}>Order Diagnostics</Btn>
         <Btn icon={I.Send} onClick={() => save(true)}>Send to Doctor</Btn>
@@ -95,6 +97,12 @@ export function Screening() {
           </div>
         </div>
         <div className="col" style={{ gap: 14 }}>
+          {f.digital && <Card title="Digital Eye Tests" icon={I.MonitorSmartphone} right={<a style={{ cursor: 'pointer' }} onClick={() => nav('/vision-tests')}>Open</a>}><div className="col small" style={{ gap: 3 }} data-testid="digital-summary">
+            {f.digital.near && <div>Near: {Object.entries(f.digital.near).map(([e, n]) => `${e.toUpperCase()} ${n}`).join(' · ')}</div>}
+            {f.digital.color && <div>Colour plates: {f.digital.color.correct}/{f.digital.color.total}</div>}
+            {f.digital.amsler && <div>Amsler: {Object.entries(f.digital.amsler).map(([e, a]) => `${e.toUpperCase()} ${a.normal ? 'normal' : 'abnormal'}`).join(' · ')}</div>}
+            {f.digital.astig && <div>Astigmatism dial: {Object.entries(f.digital.astig).map(([e, a]) => `${e.toUpperCase()} ${a.equal ? 'none' : a.darker + ' (≈' + a.axis + '°)'}`).join(' · ')}</div>}
+            {f.digital.by && <div className="muted">by {f.digital.by}</div>}</div></Card>}
           <Card title="Screening Insights" icon="ai" glow>
             {analysis ? <>{analysis.findings.map((x, i) => <Finding key={i} level={x.level}>{x.text}</Finding>)}<div className={`alert-box mt ${analysis.risk === 'High' ? 'red' : ''}`}><h4><I.Target size={16} />Suggestion</h4>{analysis.triage}{analysis.referrals.length > 0 && ' – consider OCT RNFL & Visual Field during consultation.'}<div className="small mt" style={{ marginTop: 4 }}>Risk: <b>{analysis.risk}</b></div></div></> : <Empty>Enter measurements to see AI insights</Empty>}
           </Card>
@@ -311,6 +319,7 @@ export function Diagnostics() {
   const [patients] = useApi('/patients');
   const [ai] = useApi(id ? `/ai/patient/${id}` : null);
   const [selTest, setSelTest] = useState(null);
+  const [entry, setEntry] = useState(null);
   const [cat, setCat] = useState('All');
   const [view, setView] = useState('RNFL');
   const [order, setOrder] = useState(false);
@@ -327,7 +336,7 @@ export function Diagnostics() {
   const lastR = rnfl.at(-1)?.results;
   const wfIdx = !tests.length ? 0 : tests.every((t) => t.status === 'completed') ? 4 : tests.some((t) => t.status === 'in_progress') ? 2 : 1;
   const setStatus = (t, status) => run(() => api.post(`/diagnostics/${t.id}/status`, { status }), status === 'completed' ? `${t.test} completed – device results received & AI-analysed` : `${t.test} started`);
-  const finalize = async () => { for (const t of tests.filter((x) => x.status !== 'completed')) await api.post(`/diagnostics/${t.id}/status`, { status: 'completed' }); run(async () => true, 'All reports finalized & sent to doctor'); };
+  const finalize = async () => { const open = tests.filter((x) => x.status !== 'completed'); if (open.length) { run(async () => { throw new Error(`Enter results first: ${open.map((x) => x.test).join(', ')}`); }); setEntry(open[0]); return; } run(async () => true, 'All reports finalized & sent to doctor'); };
   return (
     <>
       <PageHead icon={I.FileImage} title="Diagnostics" sub="Eye investigations, image analysis and diagnostic reports">
@@ -337,20 +346,21 @@ export function Diagnostics() {
         <Btn icon={I.Send} onClick={finalize}>Send to Doctor</Btn>
       </PageHead>
       {order && <NewInvestigation patientId={d.patient.id} onClose={() => setOrder(false)} />}
+      {entry && <ResultEntry test={entry} onClose={() => setEntry(null)} onDone={() => setSelTest(entry.id)} />}
       <PatientBar patient={d.patient} tags={[{ label: 'Diagnostics', color: 'green' }]} extra={[['Visit Type', d.activeVisit ? `OP – ${d.activeVisit.type}` : '–'], ['Department', d.activeVisit?.dept || d.patient.dept], ['Visit', d.activeVisit ? `${fmtDate(d.activeVisit.date)} ${fmtTime(d.activeVisit.createdAt)}` : '–']]} onChange={setId} candidates={[...new Set(pending.map((x) => x.patientId))].map((pid) => ({ ...pm[pid], sub: pending.filter((x) => x.patientId === pid).map((x) => x.test).join(', ') }))} />
       <div className="grid mb" style={{ gridTemplateColumns: '210px 1fr 280px' }}>
         <div className="col" style={{ gap: 14 }}>
           <Card title="Investigation Workflow" icon={I.ClipboardList}>{['Order Investigation', 'Schedule / Queue', 'Perform Test', 'AI Analysis', 'Report Review', 'Send to Doctor', 'Completed'].map((s, i) => <div key={s} className="row" style={{ padding: '7px 0' }}><span className={`wf-dot ${i < wfIdx ? 'done' : i === wfIdx ? 'cur' : ''}`}>{i < wfIdx && <I.Check size={14} />}</span><span className={i === wfIdx ? 'cyan' : ''}>{s}</span></div>)}</Card>
           <Card title="Current Status">{cur ? <><div className="row"><I.RefreshCw size={22} className={cur.status === 'in_progress' ? 'cyan spin' : 'muted'} /><div><b>{cur.test}</b><div className="small muted">{cur.status === 'in_progress' ? 'Acquiring & Analyzing…' : cur.status === 'completed' ? 'Report ready' : 'Waiting in queue'}</div></div></div><div className="mt"><Progress value={cur.status === 'completed' ? 100 : cur.status === 'in_progress' ? Math.min(95, 20 + minsSince(cur.startedAt || cur.createdAt) * 6) : 5} /></div>
-            <div className="row mt" style={{ gap: 6 }}>{cur.status === 'ordered' && <Btn sm primary icon={I.Play} onClick={() => setStatus(cur, 'in_progress')}>Start Test</Btn>}{cur.status === 'in_progress' && <Btn sm primary icon={I.Check} onClick={() => setStatus(cur, 'completed')}>Complete (Device Sync)</Btn>}</div></> : <Empty>No tests</Empty>}</Card>
+            <div className="row mt" style={{ gap: 6 }}>{cur.status === 'ordered' && <Btn sm primary icon={I.Play} onClick={() => setStatus(cur, 'in_progress')}>Start Test</Btn>}{cur.status === 'in_progress' && <Btn sm primary icon={I.Check} onClick={() => setEntry(cur)}>Enter Results</Btn>}</div></> : <Empty>No tests</Empty>}</Card>
         </div>
         <div className="col" style={{ gap: 14 }}>
           <div className="row between"><Seg options={['All', ...Object.keys(CATS)].map((k) => ({ key: k, label: `${k} (${k === 'All' ? tests.length : tests.filter((t) => CATS[k].includes(t.test)).length})` }))} value={cat} onChange={setCat} /></div>
           <div className="row wrap" style={{ gap: 10 }}>{shown.map((t) => <div key={t.id} className={`test-tile ${cur?.id === t.id ? 'on' : ''}`} onClick={() => setSelTest(t.id)}>{t.status === 'completed' && <I.CheckCircle2 className="tick" />}<div style={{ height: 60, overflow: 'hidden', borderRadius: 6 }}><TestImage x={t} h={60} /></div><b>{t.test.split(' (')[0]}</b><Badge s={t.status}>{t.status}</Badge></div>)}{!shown.length && <Empty>No investigations for this visit – click New Investigation</Empty>}</div>
           {cur && <Card title={`${cur.test} – Analysis (Both Eyes)`} icon={I.ScanEye} right={cur.test === 'OCT - RNFL' && <Seg options={['RNFL', 'Trend']} value={view} onChange={setView} />}>
-            {cur.status !== 'completed' ? <div className="empty">Results will appear here once the test is completed. <br /><br />{cur.status === 'ordered' ? <Btn primary icon={I.Play} onClick={() => setStatus(cur, 'in_progress')}>Start {cur.test}</Btn> : <Btn primary icon={I.Check} onClick={() => setStatus(cur, 'completed')}>Receive results from device</Btn>}</div> : <>
+            {cur.status !== 'completed' ? <div className="empty">Results will appear here once the test is completed. <br /><br />{cur.status === 'ordered' ? <Btn primary icon={I.Play} onClick={() => setStatus(cur, 'in_progress')}>Start {cur.test}</Btn> : <Btn primary icon={I.Check} onClick={() => setEntry(cur)}>Enter results from machine report</Btn>}</div> : <>
               <div className="grid g2">{['od', 'os'].map((e) => <div key={e} className="img-tile"><TestImage x={cur} eye={e} h={150} /><div className="small" style={{ padding: 6, textAlign: 'center' }}><b>{e === 'od' ? 'OD (Right Eye)' : 'OS (Left Eye)'}</b><br />{cur.test === 'OCT - RNFL' && <Badge color={cur.results[e].avg < 75 ? 'red' : cur.results[e].avg < 85 ? 'yellow' : 'green'}>Avg RNFL: {cur.results[e].avg} µm {cur.results[e].avg < 75 ? '(↓ Abnormal)' : cur.results[e].avg < 85 ? '(↓ Borderline)' : '(Normal)'}</Badge>}</div></div>)}</div>
-              <div className="small mt">{resultText(cur)}</div>
+              <div className="small mt row wrap" style={{ gap: 8 }}>{resultText(cur)}{cur.source === 'demo' && <span className="badge b-yellow">DEMO values – not real</span>}{cur.source === 'manual' && <span className="badge b-green">Entered{cur.enteredBy ? ` by ${cur.enteredBy}` : ''}</span>}{cur.report && <a style={{ cursor: 'pointer' }} onClick={() => openReport(cur.id)}><I.Paperclip size={13} /> {cur.report.name}</a>}{cur.remarks && <span className="muted">· {cur.remarks}</span>}</div>
               {cur.test === 'OCT - RNFL' && <div className="grid g3 mt">
                 <div><b className="small">RNFL Thickness (µm)</b><LineChart series={[{ name: 'OD', color: '#22d3ee', values: rnfl.map((x) => x.results.od.avg) }, { name: 'OS', color: '#e879f9', values: rnfl.map((x) => x.results.os.avg) }]} labels={rnfl.map((x) => fmtDay(x.createdAt))} height={140} min={40} /></div>
                 <div><b className="small">RNFL Deviation Map</b><div className="row" style={{ justifyContent: 'space-around' }}><div style={{ textAlign: 'center' }}><RnflMap q={lastR?.od} size={90} /><div className="small">OD</div></div><div style={{ textAlign: 'center' }}><RnflMap q={lastR?.os} size={90} /><div className="small">OS</div></div></div></div>

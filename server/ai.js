@@ -21,7 +21,8 @@ function screeningAnalysis(s) {
   if (!s) return null;
   const findings = [];
   let score = 0;
-  const { od, os } = s.iop || {};
+  const num = (x) => (x === '' || x == null || Number.isNaN(+x) ? null : +x); // blank form fields are not readings
+  const od = num(s.iop?.od), os = num(s.iop?.os);
   if (od > 21 || os > 21) { findings.push({ level: 'high', text: `Elevated IOP (OD: ${od}, OS: ${os} mmHg)` }); score += od > 30 || os > 30 ? 3 : 2; }
   else if (od != null) findings.push({ level: 'ok', text: `IOP within normal range (OD: ${od}, OS: ${os} mmHg)` });
   const uOd = vaDen(s.va?.unaided?.od), uOs = vaDen(s.va?.unaided?.os);
@@ -33,9 +34,27 @@ function screeningAnalysis(s) {
   if (grade >= 2) { findings.push({ level: 'high', text: `Cataract changes (${lens})` }); score += 1; }
   const cyl = Math.min(s.autoRef?.od?.cyl ?? 0, s.autoRef?.os?.cyl ?? 0);
   if (cyl <= -0.75) findings.push({ level: 'info', text: `Refraction suggests ${s.autoRef.od.sph < 0 ? 'myopic ' : ''}astigmatism (OU)` });
-  if (s.pachy && (s.pachy.od < 500 || s.pachy.os < 500)) { findings.push({ level: 'high', text: `Thin cornea (CCT ${s.pachy.od}/${s.pachy.os} µm) – IOP may be underestimated` }); score += 1; }
+  const pOd = num(s.pachy?.od), pOs = num(s.pachy?.os);
+  if ((pOd != null && pOd < 500) || (pOs != null && pOs < 500)) { findings.push({ level: 'high', text: `Thin cornea (CCT ${pOd ?? '–'}/${pOs ?? '–'} µm) – IOP may be underestimated` }); score += 1; }
   if ((s.anterior?.cornea || 'Clear') === 'Clear' && grade < 2) findings.push({ level: 'ok', text: 'No obvious anterior segment abnormality' });
+  // On-screen (digital) tests
+  const dg = s.digital || {}; let macula = false;
+  ['od', 'os'].forEach((e) => {
+    const a = dg.amsler?.[e];
+    if (a && a.normal === false) { macula = true; score += 2; findings.push({ level: 'high', text: `Amsler grid: wavy / missing lines in ${e.toUpperCase()} (${a.cells?.length || 0} area${a.cells?.length === 1 ? '' : 's'} marked) – rule out macular disease` }); }
+    else if (a && a.normal === true) findings.push({ level: 'ok', text: `Amsler grid normal (${e.toUpperCase()})` });
+    const t = dg.astig?.[e];
+    if (t && !t.equal && t.darker) findings.push({ level: 'info', text: `Astigmatism dial (${e.toUpperCase()}): lines at ${t.darker} o'clock look darker – astigmatism likely, approx. axis ${t.axis}° – confirm in refraction` });
+    const n = dg.near?.[e]; const nNum = n ? +String(n).replace(/\D/g, '') : 0;
+    if (nNum > 8) findings.push({ level: 'info', text: `Near vision ${e.toUpperCase()} ${n} at 40 cm – reading difficulty; check near add (presbyopia)` });
+  });
+  if (dg.color && dg.color.total) {
+    const { correct, total } = dg.color;
+    if (correct < total - 1) findings.push({ level: correct <= total / 2 ? 'warn' : 'info', text: `Colour plates: ${correct}/${total} read correctly – possible red-green colour deficiency (screening plates; confirm with standard Ishihara)` });
+    else findings.push({ level: 'ok', text: `Colour plates: ${correct}/${total} correct` });
+  }
   const referrals = [];
+  if (macula) referrals.push('Retina Evaluation (OCT Macula)');
   if (od > 21 || os > 21) referrals.push('Glaucoma Evaluation');
   if (grade >= 2) referrals.push('Cataract Consultation');
   if (!referrals.length && (uOd >= 18 || uOs >= 18)) referrals.push('Refraction');
