@@ -3,6 +3,22 @@ import { useNavigate } from 'react-router-dom';
 import * as I from 'lucide-react';
 import { api, useApi, useApp, useNow, minsSince, inr, ageOf, fmtTime } from '../api';
 import { PageHead, Card, Badge, Btn, Empty, Loading, Avatar, Input, Select, Seg, Finding } from '../components/ui';
+import { loadAnnounce, saveAnnounce, voicesFor, isFemale, onVoices, callOut } from '../voice';
+
+/** Announcement language + female voice picker (saved on this computer). */
+function VoiceSettings({ value, onChange }) {
+  const [, tick] = useState(0);
+  useEffect(() => onVoices(() => tick((x) => x + 1)), []);
+  const en = voicesFor('en'); const ta = voicesFor('ta');
+  const set = (k, v) => { const n = { ...value, [k]: v }; saveAnnounce(n); onChange(n); };
+  return <div className="col" style={{ gap: 8 }} data-testid="voice-settings">
+    <Seg options={[{ key: 'en', label: 'English' }, { key: 'ta', label: 'தமிழ்' }, { key: 'both', label: 'Both' }]} value={value.lang} onChange={(v) => set('lang', v)} />
+    {value.lang !== 'ta' && <label className="field"><span>English voice</span><select className="inp" value={value.voiceEn || en[0]?.name || ''} onChange={(e) => set('voiceEn', e.target.value)}>{en.map((v) => <option key={v.name} value={v.name}>{isFemale(v) ? '♀ ' : ''}{v.name}</option>)}</select></label>}
+    {value.lang !== 'en' && (ta.length ? <label className="field"><span>Tamil voice</span><select className="inp" value={value.voiceTa || ta[0]?.name || ''} onChange={(e) => set('voiceTa', e.target.value)}>{ta.map((v) => <option key={v.name} value={v.name}>{isFemale(v) ? '♀ ' : ''}{v.name}</option>)}</select></label> : <div className="small orange">No Tamil voice on this computer. Use Edge browser, or Windows Settings → Time & language → Speech → add Tamil.</div>)}
+    {value.lang !== 'ta' && en.length > 0 && !en.some(isFemale) && <div className="small muted">No female English voice found here – the pitch is raised. Edge has natural female voices (e.g. Neerja).</div>}
+    <Btn sm icon={I.Volume2} onClick={() => callOut('A-095', 'Consultation - 03', value)}>Test voice</Btn>
+  </div>;
+}
 
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const PAY = ['Cash', 'UPI', 'Card', 'Insurance', 'Later'];
@@ -115,12 +131,14 @@ export function FrontDesk() {
 export function CallQueue() {
   const { user, run, setPatientId } = useApp(); const nav = useNavigate(); const now = useNow(15000);
   const [all, reload] = useApi('/queue/stations', { interval: 15000 });
+  const [ann, setAnn] = useState(loadAnnounce);
   const def = user.role === 'doctor' && user.doctorId ? user.doctorId : user.role === 'optometrist' ? 'REF' : user.role === 'nurse' ? 'SCR' : user.role === 'lab' ? 'DIA' : user.role === 'pharmacist' ? 'PHA' : user.role === 'cashier' ? 'BIL' : 'SCR';
   const [sid, setSid] = useState(() => localStorage.getItem('callStation') || def);
   if (!all) return <Loading />;
   const st = all.find((s) => s.id === sid) || all[0];
   const pick = (id) => { setSid(id); localStorage.setItem('callStation', id); };
-  const act = (v, a, msg) => run(() => api.post(`/queue/${v.id}/${a}`, { station: st.id }), msg).then(reload);
+  const speakIf = (v) => { if (v && ann.here && v.call && !v.call.done) callOut(v.token, v.call.room, ann); return v; };
+  const act = (v, a, msg) => run(() => api.post(`/queue/${v.id}/${a}`, { station: st.id }), msg).then((r) => { if (a === 'call' || a === 'recall') speakIf(r); reload(); });
   const cur = st.serving[0];
   return (
     <>
@@ -144,8 +162,12 @@ export function CallQueue() {
             </> : <div className="muted" style={{ padding: 20 }}>No one called yet</div>}
           </div>
           <Btn primary icon={I.BellRing} style={{ width: '100%', marginTop: 12, justifyContent: 'center', fontSize: 17, padding: 14 }} disabled={!st.waiting.length}
-            onClick={() => run(() => api.post('/queue/next', { station: st.id }), (v) => `Calling ${v.token} to ${st.room}`).then(reload)}>Call Next{st.waiting[0] ? ` (${st.waiting[0].token})` : ''}</Btn>
+            onClick={() => run(() => api.post('/queue/next', { station: st.id }), (v) => `Calling ${v.token} to ${st.room}`).then((v) => { speakIf(v); reload(); })}>Call Next{st.waiting[0] ? ` (${st.waiting[0].token})` : ''}</Btn>
           <div className="small muted mt">Clinical pages (Screening, Refraction, Consultation…) also move the token on automatically when the work is saved as complete.</div>
+          <div className="mt" style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
+            <label className="row small mb" style={{ gap: 8, cursor: 'pointer' }}><input type="checkbox" checked={ann.here} onChange={(e) => { const n = { ...ann, here: e.target.checked }; saveAnnounce(n); setAnn(n); }} /><I.Volume2 size={15} /><b>Announce on this computer</b> <span className="muted">(female voice, when no TV)</span></label>
+            {ann.here && <VoiceSettings value={ann} onChange={setAnn} />}
+          </div>
         </Card>
         <Card title={<>Waiting for {st.name} <span className="muted small">({st.waiting.length})</span></>} icon={I.Users}>
           {st.waiting.length ? <table className="t"><thead><tr><th>#</th><th>Token</th><th>Patient</th><th>Type</th><th>Waiting</th><th></th></tr></thead><tbody>
@@ -163,12 +185,10 @@ export function CallQueue() {
 }
 
 /* ------------------------------------------------------------------ TV display (public, no login, no names) */
-function chime() { try { const A = new (window.AudioContext || window.webkitAudioContext)(); [880, 660].forEach((fq, i) => { const o = A.createOscillator(); const g = A.createGain(); o.frequency.value = fq; o.connect(g); g.connect(A.destination); g.gain.setValueAtTime(0.25, A.currentTime + i * 0.35); g.gain.exponentialRampToValueAtTime(0.001, A.currentTime + i * 0.35 + 0.5); o.start(A.currentTime + i * 0.35); o.stop(A.currentTime + i * 0.35 + 0.55); }); } catch { /* audio blocked */ } }
-function say(text) { try { const u = new SpeechSynthesisUtterance(text); u.lang = 'en-IN'; u.rate = 0.9; window.speechSynthesis.speak(u); } catch { /* no speech */ } }
-const spell = (tok) => tok.replace('-', ' ').split('').filter((c) => c !== ' ').join(' ');
 
 export function TokenDisplay() {
   const [d, setD] = useState(null); const [now, setNow] = useState(Date.now()); const [sound, setSound] = useState(false);
+  const [ann, setAnn] = useState(loadAnnounce); const [gear, setGear] = useState(false);
   const seen = useRef(null);
   useEffect(() => {
     const load = () => fetch('/api/display').then((r) => r.json()).then(setD).catch(() => {});
@@ -177,13 +197,13 @@ export function TokenDisplay() {
   }, []);
   useEffect(() => {
     if (!d) return; const key = d.calls.map((c) => `${c.token}@${c.at}`).join('|');
-    if (seen.current !== null && key !== seen.current && d.calls[0] && sound) { const c = d.calls[0]; chime(); setTimeout(() => say(`Token ${spell(c.token)}, please go to ${c.room}`), 900); }
+    if (seen.current !== null && key !== seen.current && d.calls[0] && sound) { const c = d.calls[0]; callOut(c.token, c.room, ann); }
     seen.current = key;
-  }, [d, sound]);
+  }, [d, sound, ann]);
   if (!d) return <div className="tvd"><div className="tvd-label">Loading…</div></div>;
   const last = d.calls[0];
   return (
-    <div className="tvd" onClick={() => { if (!sound) { setSound(true); chime(); } }}>
+    <div className="tvd" onClick={() => { if (!sound) { setSound(true); callOut('', '', { ...ann, lang: 'none' }); } }}>
       <div className="tvd-head"><div><b>{d.hospital}</b><span>JESA EyeCare · Outpatient Tokens</span></div><div className="tvd-clock">{new Date(now).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}<small>{new Date(now).toLocaleDateString('en-GB', { weekday: 'long', day: '2-digit', month: 'short' })}</small></div></div>
       <div className="tvd-body">
         <div className="tvd-now"><div className="tvd-label">NOW CALLING</div>{last ? <><div className="tvd-token" key={last.at}>{last.token}</div><div className="tvd-room"><I.DoorOpen /> {last.room}</div></> : <div className="tvd-token dim">—</div>}
@@ -196,6 +216,8 @@ export function TokenDisplay() {
         </div>
       </div>
       {!sound && <div className="tvd-tap"><I.Volume2 /> Tap anywhere to turn on announcements</div>}
+      <button className="tvd-gear" title="Voice settings" onClick={(e) => { e.stopPropagation(); setGear(!gear); }}><I.Settings2 /></button>
+      {gear && <div className="tvd-panel" onClick={(e) => e.stopPropagation()}><div className="row between mb"><b>Announcement voice</b><button className="icon-btn" onClick={() => setGear(false)}><I.X size={16} /></button></div><VoiceSettings value={ann} onChange={setAnn} /></div>}
     </div>
   );
 }
