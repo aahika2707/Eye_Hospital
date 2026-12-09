@@ -167,7 +167,7 @@ const DRUG_CLASS = {
   'Moxifloxacin': 'fluoroquinolone', 'Ciprofloxacin': 'fluoroquinolone', 'Prednisolone': 'steroid', 'Dexamethasone': 'steroid',
   'Ketorolac': 'nsaid', 'Nepafenac': 'nsaid', 'Bromfenac': 'nsaid', 'Atropine': 'cycloplegic', 'Tobramycin': 'aminoglycoside',
 };
-const VALID_FREQ = ['OD', 'BD', 'TID', 'QID', 'HS', 'PRN', 'SOS', 'Q2H', 'Q4H', 'OD (Before Food)', 'Once', '6 times'];
+const VALID_FREQ = ['OD', 'BD', 'TID', 'TDS', 'QID', 'QDS', 'Q1H', 'Q6H', 'STAT', 'HS', 'PRN', 'SOS', 'Q2H', 'Q4H', 'OD (Before Food)', 'Once', '6 times'];
 function classesOf(drug) { return Object.entries(DRUG_CLASS).filter(([k]) => drug.toLowerCase().includes(k.toLowerCase())).map(([, c]) => c); }
 
 function prescriptionSafety(db, patientId, items) {

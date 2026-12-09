@@ -64,6 +64,8 @@ function advanceVisit(v, to) {
   const target = to || STAGES[Math.min(idx + 1, STAGES.length - 1)];
   if (STAGES.indexOf(target) < 0) return v;
   v.stage = target;
+  if (v.call && v.call.stage !== target) v.call.done = true;
+  if (v.skip && v.skip.stage !== target) delete v.skip;
   v.stageTimes[target] = nowIso();
   if (target === 'completed') log('Patient Journey Agent', `Visit completed – ${v.token} ${pname(v.patientId)}`, v.patientId);
   return v;
@@ -167,6 +169,119 @@ app.post('/api/visits/:id/reassign', (req, res) => {
   const v = find('visits', req.params.id); if (!v) return err(res, 404, 'Not found');
   v.doctorId = req.body.doctorId; v.dept = find('doctors', req.body.doctorId)?.dept || v.dept;
   log('Queue Agent', `${v.token} re-assigned to ${find('doctors', v.doctorId)?.name}`, v.patientId); changed('visits', 'activity'); res.json(v);
+});
+
+// ---------- token counter · call queue · TV display ----------
+// A "station" is a place a patient is called to. Each one serves one visit stage; doctors serve the consultation stage for their own patients.
+function stations() {
+  const db = D();
+  return [
+    { id: 'SCR', name: 'Vision Screening', room: 'Screening Room', stage: 'screening' },
+    { id: 'REF', name: 'Refraction', room: 'Refraction Room', stage: 'refraction' },
+    ...db.doctors.map((d) => ({ id: d.id, name: d.name, room: d.room, stage: 'consultation', doctorId: d.id, dept: d.dept })),
+    { id: 'DIA', name: 'Diagnostics', room: 'Diagnostics Lab', stage: 'diagnostics' },
+    { id: 'PHA', name: 'Pharmacy', room: 'Pharmacy Counter', stage: 'pharmacy' },
+    { id: 'BIL', name: 'Billing', room: 'Billing Counter', stage: 'billing' },
+  ];
+}
+const tokNum = (v) => +String(v.token).slice(2) || 0;
+const atStation = (st, v) => v.date === today() && v.stage === st.stage && (!st.doctorId || v.doctorId === st.doctorId);
+const isServing = (v) => v.call && v.call.stage === v.stage && !v.call.done;
+const isSkipped = (v) => v.skip && v.skip.stage === v.stage;
+const queueOrder = (a, b) => (b.priority === 'VIP') - (a.priority === 'VIP') || new Date(a.stageTimes[a.stage] || a.createdAt) - new Date(b.stageTimes[b.stage] || b.createdAt) || tokNum(a) - tokNum(b);
+function stationBoard(st) {
+  const vs = D().visits.filter((v) => atStation(st, v));
+  const row = (v) => ({ id: v.id, token: v.token, patientId: v.patientId, name: pname(v.patientId), priority: v.priority, type: v.type, since: v.stageTimes[v.stage] || v.createdAt, call: v.call || null });
+  return {
+    ...st,
+    serving: vs.filter(isServing).sort((a, b) => new Date(b.call.at) - new Date(a.call.at)).map(row),
+    waiting: vs.filter((v) => !isServing(v) && !isSkipped(v)).sort(queueOrder).map(row),
+    skipped: vs.filter((v) => !isServing(v) && isSkipped(v)).map(row),
+  };
+}
+function callVisit(v, st) {
+  const db = D(); const recall = !!(v.call && !v.call.done && v.call.stage === v.stage && v.call.station === st.id);
+  if (!recall) db.visits.forEach((o) => { if (o !== v && o.call && !o.call.done && o.call.station === st.id && atStation(st, o)) o.call.done = true; }); // one patient per room at a time
+  v.call = { station: st.id, stage: v.stage, room: st.room, at: nowIso(), count: recall ? v.call.count + 1 : 1 };
+  delete v.skip;
+  db.calls = db.calls || [];
+  db.calls.unshift({ visitId: v.id, token: v.token, station: st.id, room: st.room, at: v.call.at, recall });
+  db.calls.length = Math.min(db.calls.length, 60);
+  log('Queue Agent', `${recall ? 'Re-called' : 'Called'} ${v.token} – ${pname(v.patientId)} → ${st.room}`, v.patientId);
+}
+const stationOf = (id) => stations().find((s) => s.id === id);
+
+app.get('/api/queue/stations', (req, res) => res.json(stations().map(stationBoard)));
+app.get('/api/queue/stations/:id', (req, res) => { const st = stationOf(req.params.id); st ? res.json(stationBoard(st)) : err(res, 404, 'Unknown station'); });
+app.post('/api/queue/next', (req, res) => {
+  const st = stationOf(req.body.station); if (!st) return err(res, 400, 'Choose a room / station');
+  const b = stationBoard(st); const next = b.waiting[0];
+  if (!next) return err(res, 404, `No one is waiting for ${st.name}`);
+  const v = find('visits', next.id);
+  callVisit(v, st); changed('visits', 'activity', 'calls'); res.json(v);
+});
+app.post('/api/queue/:id/:action', (req, res) => {
+  const v = find('visits', req.params.id); if (!v) return err(res, 404, 'Token not found');
+  const st = stationOf(req.body.station || v.call?.station) || stations().find((s) => atStation(s, v));
+  const a = req.params.action;
+  if (a === 'call' || a === 'recall') { if (!st) return err(res, 400, 'Choose a room / station'); callVisit(v, st); }
+  else if (a === 'skip') { v.skip = { stage: v.stage, at: nowIso() }; if (v.call) v.call.done = true; log('Queue Agent', `${v.token} skipped (not present) at ${st?.room || v.stage}`, v.patientId); }
+  else if (a === 'restore') { delete v.skip; log('Queue Agent', `${v.token} back in queue`, v.patientId); }
+  else if (a === 'done') { if (v.call) v.call.done = true; const from = v.stage; advanceVisit(v, req.body.to); log('Queue Agent', `${v.token} finished ${STAGE_TEXT[from] || from} → ${STAGE_TEXT[v.stage] || v.stage}`, v.patientId); }
+  else if (a === 'priority') { v.priority = v.priority === 'VIP' ? 'Normal' : 'VIP'; log('Queue Agent', `${v.token} priority → ${v.priority}`, v.patientId); }
+  else return err(res, 400, 'Unknown action');
+  changed('visits', 'activity', 'calls'); res.json(v);
+});
+const STAGE_TEXT = { registration: 'Registration', screening: 'Screening', refraction: 'Refraction', consultation: 'Consultation', diagnostics: 'Diagnostics', pharmacy: 'Pharmacy', billing: 'Billing', completed: 'Completed' };
+
+// Public TV screen: tokens and rooms only – no names or medical details.
+app.get('/api/display', (req, res) => {
+  const db = D(); const boards = stations().map(stationBoard);
+  const calls = (db.calls || []).filter((c) => dayKey(c.at) === today()).slice(0, 8).map((c) => ({ token: c.token, room: c.room, at: c.at, recall: c.recall }));
+  res.json({
+    hospital: db.settings.hospital, at: nowIso(), calls,
+    rooms: boards.map((b) => ({ id: b.id, room: b.room, name: b.name, now: b.serving[0]?.token || null, waiting: b.waiting.length })),
+    next: boards.flatMap((b) => b.waiting.slice(0, 3).map((w) => ({ token: w.token, room: b.room, priority: w.priority === 'VIP' }))).slice(0, 14),
+  });
+});
+
+// Front-desk token counter: find or quick-register the patient, pick the doctor, take the fee, issue the token.
+app.get('/api/frontdesk/doctors', (req, res) => {
+  const db = D();
+  res.json(db.doctors.map((d) => {
+    const todays = db.visits.filter((v) => v.date === today() && v.doctorId === d.id);
+    return { ...d, waiting: todays.filter((v) => v.stage !== 'completed' && STAGES.indexOf(v.stage) <= STAGES.indexOf('consultation')).length, seen: todays.filter((v) => STAGES.indexOf(v.stage) > STAGES.indexOf('consultation')).length, fee: db.prices.consultation };
+  }));
+});
+app.post('/api/frontdesk/token', (req, res) => {
+  const db = D(); const b = req.body || {};
+  let p = b.patientId && find('patients', b.patientId); let created = false;
+  if (!p) {
+    const n = b.patient || {}; const phone = String(n.phone || '').trim(); const name = String(n.name || '').trim();
+    if (!name || !n.gender || !(n.dob || n.age) || phone.replace(/\D/g, '').length < 10) return err(res, 400, 'Name, gender, age and a 10-digit mobile number are needed');
+    p = db.patients.find((x) => x.phone.replace(/\D/g, '').slice(-10) === phone.replace(/\D/g, '').slice(-10) && x.name.toLowerCase() === name.toLowerCase());
+    if (!p) {
+      const dob = n.dob || `${new Date().getFullYear() - (+n.age || 0)}-01-01`;
+      p = { comorbidities: [], conditions: [], allergies: 'Nil', medications: '', emergencyContact: {}, name, phone, gender: n.gender, dob, address: n.address || '', regType: 'OP (Walk-in)', id: store.nextId('patient', 'EC-25-', 6), dept: find('doctors', b.doctorId)?.dept || 'General', createdAt: nowIso() };
+      db.patients.push(p); created = true;
+      log('Patient Registration Agent', `New patient registered at token counter – ${p.id} (${p.name})`, p.id);
+    }
+  }
+  const doc = find('doctors', b.doctorId); if (!doc) return err(res, 400, 'Choose a doctor');
+  const before = activeVisitOf(p.id);
+  if (before) return res.json({ existing: true, visit: before, patient: p, doctor: find('doctors', before.doctorId), ahead: null });
+  const v = createVisit({ patientId: p.id, dept: doc.dept, doctorId: doc.id, type: b.type || (created ? 'New' : 'Follow-up'), priority: b.priority ? 'VIP' : 'Normal' });
+  v.channel = 'Token Counter';
+  const inv = db.invoices.find((i) => i.visitId === v.id && i.type === 'OP');
+  const fee = Math.max(0, Math.round(+b.fee >= 0 && b.fee !== '' && b.fee != null ? +b.fee : db.prices.consultation));
+  if (inv && inv.items[0]) { inv.items[0].amount = fee; inv.total = inv.items.reduce((s, i) => s + i.amount, 0); inv.status = inv.total === 0 ? 'settled' : 'pending'; }
+  if (inv && b.payMode && b.payMode !== 'Later' && fee > 0) {
+    inv.payments.push({ amount: fee, mode: b.payMode, at: nowIso() }); inv.status = paid(inv) >= inv.total ? 'settled' : 'partial';
+    log('Revenue Agent', `Consultation fee ₹${fee.toLocaleString('en-IN')} (${b.payMode}) – ${inv.id}`, p.id);
+  }
+  const ahead = db.visits.filter((x) => x.id !== v.id && x.date === today() && x.doctorId === doc.id && x.stage !== 'completed' && STAGES.indexOf(x.stage) <= STAGES.indexOf('consultation')).length;
+  changed('patients', 'visits', 'invoices', 'activity');
+  res.status(201).json({ existing: false, created, visit: v, patient: p, doctor: doc, invoice: inv, ahead, fee, paid: inv ? paid(inv) >= inv.total : false });
 });
 
 // ---------- screening / refraction ----------

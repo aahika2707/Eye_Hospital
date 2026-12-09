@@ -42,6 +42,8 @@ const WRITE = {
   opticalOrders: ['optometrist', 'cashier'],
   messages: Object.keys(ROLES),
   ai: Object.keys(ROLES),
+  queue: ['frontdesk', 'nurse', 'doctor', 'optometrist', 'lab', 'pharmacist', 'cashier'],
+  frontdesk: ['frontdesk', 'nurse'],
   doctors: [], settings: [], reset: [], agents: [], users: [], vendors: [],
 };
 const ADMIN_READ_ONLY = ['users'];
@@ -100,7 +102,7 @@ function canWrite(role, method, url) {
 
 // Express middleware: everything under /api needs a valid token except login.
 function middleware(req, res, next) {
-  if (!req.path.startsWith('/api/') || req.path === '/api/auth/login' || req.path === '/api/health') return next();
+  if (!req.path.startsWith('/api/') || req.path === '/api/auth/login' || req.path === '/api/health' || (req.method === 'GET' && req.path === '/api/display')) return next();
   const h = req.headers.authorization || '';
   const user = decode(h.startsWith('Bearer ') ? h.slice(7) : req.query.token);
   if (!user) return res.status(401).json({ error: 'Please sign in' });

@@ -46,7 +46,7 @@ export function GlaucomaView({ agent }) {
   const [plan, setPlan] = useState({});
   if (!d || !ai) return <Loading />;
   const g = ai.glaucoma;
-  const head = <PatientBar patient={d.patient} tags={[{ label: 'Glaucoma Follow-up', color: 'green' }]} extra={g ? [['Diagnosis', 'Primary Open Angle Glaucoma (POAG)'], ['Severity', g.stage.split(' (')[0]], ['Affected Eye', 'Both Eyes (OU)'], ['Last Visit', fmtDate(d.visits[0]?.date)], ['Next Review', d.appointments.find((a) => a.date >= todayStr())?.date ? fmtDate(d.appointments.find((a) => a.date >= todayStr()).date) : '–']] : []} onChange={setId} candidates={cands} />;
+  const head = <PatientBar patient={d.patient} tags={[d.patient.conditions?.includes('POAG') ? { label: 'Glaucoma Follow-up', color: 'green' } : { label: 'Glaucoma Evaluation', color: 'yellow' }]} extra={g ? [['Diagnosis', d.patient.conditions?.includes('POAG') ? 'Primary Open Angle Glaucoma (POAG)' : 'Not diagnosed – under evaluation'], ['Severity', g.stage.split(' (')[0]], ['Affected Eye', (() => { const s0 = d.screenings[0]?.iop; const t = 21; if (!s0) return '–'; const r = s0.od > t, l = s0.os > t; return r && l ? 'Both Eyes (OU)' : r ? 'Right Eye (OD)' : l ? 'Left Eye (OS)' : 'None (IOP normal)'; })()], ['Last Visit', fmtDate(d.visits[0]?.date)], ['Next Review', d.appointments.find((a) => a.date >= todayStr())?.date ? fmtDate(d.appointments.find((a) => a.date >= todayStr()).date) : '–']] : []} onChange={setId} candidates={cands} />;
   const actions = <>
     <Btn primary icon={I.Sparkles} onClick={() => run(() => reload(), 'AI risk analysis refreshed')}>AI Risk Analysis</Btn>
     <Btn icon={I.Gauge} onClick={() => setIopM(true)}>Record IOP</Btn>

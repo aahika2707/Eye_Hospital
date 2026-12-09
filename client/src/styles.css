@@ -558,3 +558,25 @@ button, a, [role='button'], .chip, .click-row, .click-box, .slot, .thumb, .test-
 
 .rnfl-legend { position: relative; display: grid; grid-template-rows: repeat(6, 1fr); height: 140px; padding-left: 16px; font-size: 11px; color: var(--muted); align-self: center; }
 .rnfl-legend i { position: absolute; left: 0; top: 4px; bottom: 4px; width: 9px; border-radius: 5px; background: linear-gradient(180deg, #22c55e, #facc15 50%, #ef4444); }
+
+/* ---------- TV token display (/display) ---------- */
+.tvd { position: fixed; inset: 0; background: radial-gradient(1200px 700px at 20% -10%, rgba(34, 211, 238, 0.14), transparent 60%), radial-gradient(900px 600px at 100% 100%, rgba(59, 130, 246, 0.14), transparent 60%), #030b16; color: #e6f1fb; display: flex; flex-direction: column; padding: 2.2vw; gap: 1.6vw; font-family: var(--font); overflow: hidden; }
+.tvd-head { display: flex; justify-content: space-between; align-items: center; }
+.tvd-head b { font-size: 2.6vw; display: block; } .tvd-head span { color: #8aa4bf; font-size: 1.3vw; letter-spacing: 0.1em; text-transform: uppercase; }
+.tvd-clock { font-size: 3vw; font-weight: 800; text-align: right; font-variant-numeric: tabular-nums; } .tvd-clock small { display: block; font-size: 1.2vw; font-weight: 500; color: #8aa4bf; }
+.tvd-body { flex: 1; display: grid; grid-template-columns: 1.25fr 1fr; gap: 1.6vw; min-height: 0; }
+.tvd-now { border: 2px solid rgba(34, 211, 238, 0.5); border-radius: 2vw; display: flex; flex-direction: column; align-items: center; justify-content: center; background: radial-gradient(circle at 50% 30%, rgba(34, 211, 238, 0.18), transparent 70%); }
+.tvd-label { font-size: 1.5vw; letter-spacing: 0.25em; color: #8aa4bf; font-weight: 700; }
+.tvd-token { font-size: 15vw; font-weight: 900; line-height: 1; color: #22d3ee; text-shadow: 0 0 40px rgba(34, 211, 238, 0.55); animation: tvpulse 2s ease-in-out infinite; } .tvd-token.dim { color: #334155; animation: none; text-shadow: none; }
+.tvd-room { font-size: 3.6vw; font-weight: 800; display: flex; gap: 1vw; align-items: center; } .tvd-room svg { width: 3.4vw; height: 3.4vw; color: #38bdf8; }
+.tvd-doc { font-size: 1.8vw; color: #8aa4bf; margin-top: 0.5vw; }
+.tvd-side { display: flex; flex-direction: column; min-height: 0; }
+.tvd-rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(13vw, 1fr)); gap: 0.8vw; margin-top: 0.6vw; }
+.tvd-roomcard { border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 1vw; padding: 0.7vw 1vw; display: flex; flex-direction: column; background: rgba(10, 30, 52, 0.7); }
+.tvd-roomcard span { font-size: 1.15vw; color: #8aa4bf; } .tvd-roomcard b { font-size: 2.8vw; color: #fff; } .tvd-roomcard small { font-size: 1vw; color: #8aa4bf; }
+.tvd-next { display: flex; flex-wrap: wrap; gap: 0.7vw; margin-top: 0.6vw; overflow: hidden; }
+.tvd-next span { font-size: 2vw; font-weight: 800; border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 0.8vw; padding: 0.3vw 0.9vw; display: flex; flex-direction: column; align-items: center; } .tvd-next span small { font-size: 0.85vw; font-weight: 500; color: #8aa4bf; }
+.tvd-next span.pri { border-color: #facc15; color: #fde68a; } .tvd-next em { color: #8aa4bf; font-size: 1.5vw; }
+.tvd-tap { position: fixed; bottom: 1.2vw; left: 50%; transform: translateX(-50%); background: rgba(10, 30, 52, 0.9); border: 1px solid rgba(56, 189, 248, 0.4); padding: 0.6vw 1.4vw; border-radius: 99px; font-size: 1.2vw; display: flex; gap: 0.6vw; align-items: center; }
+@keyframes tvpulse { 50% { transform: scale(1.04); } }
+.tvd-recent { display: flex; gap: 0.8vw; margin-top: 1.6vw; flex-wrap: wrap; justify-content: center; } .tvd-recent span { font-size: 1.8vw; font-weight: 800; color: #cbd5e1; border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 0.8vw; padding: 0.2vw 0.9vw; display: flex; flex-direction: column; align-items: center; } .tvd-recent small { font-size: 0.85vw; font-weight: 500; color: #8aa4bf; }

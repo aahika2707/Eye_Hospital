@@ -104,7 +104,7 @@ export function AgentsHub() {
   const R = 205;
   return (
     <>
-      <PageHead icon={I.Bot} title="AI Agents Command Center" sub="Nine specialised clinical agents orchestrated across the complete eye-care pathway" active>
+      <PageHead icon={I.Bot} title="AI Agents Command Center" sub="Specialised AI agents orchestrated across the complete eye-care pathway" active>
         <Btn icon={I.Settings} onClick={() => nav('/agents/manage')}>Manage Agents</Btn>
         <Btn icon={I.Sparkles} onClick={() => nav('/ai')}>AI Command Center</Btn>
         <Btn primary icon={busy ? I.Loader2 : I.Play} disabled={busy} onClick={runAll}>{busy ? 'Running agents…' : 'Run All Agents'}</Btn>
@@ -113,8 +113,8 @@ export function AgentsHub() {
         <Kpi icon={I.Bot} label="Active Agents" value={`${A.totals.active}/${A.totals.agents}`} />
         <Kpi icon={I.ListChecks} label="Tasks Completed Today" value={A.totals.tasksToday} />
         <Kpi icon={I.Users} label="Patients Assisted" value={A.totals.patientsAssisted} />
-        <Kpi icon={I.Clock} label="Staff Time Saved" value={`${Math.floor(A.totals.minutesSaved / 60)}h ${A.totals.minutesSaved % 60}m`} />
-        <Kpi icon={I.Target} label="Avg. Accuracy" value={`${(core.reduce((s, a) => s + a.accuracy, 0) / core.length).toFixed(1)}%`} />
+        <Kpi icon={I.Clock} label="Est. Time Saved" sub="3 min per task" value={`${Math.floor(A.totals.minutesSaved / 60)}h ${A.totals.minutesSaved % 60}m`} />
+        <Kpi icon={I.Target} label="No-alert Runs" sub="runs with no warning" value={`${(core.reduce((s, a) => s + a.accuracy, 0) / core.length).toFixed(1)}%`} />
       </div>
       <div className="grid mb" style={{ gridTemplateColumns: '1.6fr 1fr' }}>
         <Card title="Clinical Agent Network" icon="ai" glow right={busy && <Badge color="purple">Swarm running…</Badge>}>
@@ -129,7 +129,7 @@ export function AgentsHub() {
       </Card>}
       {pick && <AgentModal a={A.agents.find((x) => x.key === pick.key) || pick} onClose={() => setPick(null)} />}
       <div className="grid" style={{ gridTemplateColumns: '1.3fr 1fr' }}>
-        <Card title="Agent Performance (Today)" icon={I.BarChart3}><table className="t"><thead><tr><th>Agent</th><th>Status</th><th>Today</th><th>7 Days</th><th>Accuracy</th><th>Trend</th><th>Last Action</th><th></th></tr></thead><tbody>{core.map((a) => <tr key={a.key}><td><a.Ic size={14} style={{ color: a.c }} /> {a.name}</td><td><Badge color={a.active ? 'green' : 'gray'}>{a.active ? 'Active' : 'Paused'}</Badge></td><td>{a.today}</td><td>{a.week}</td><td>{a.accuracy}%</td><td><Sparkline values={a.trend.map((t) => t.value)} color={a.c} /></td><td className="small muted">{a.last ? `${fmtTime(a.last.at)}` : '–'}</td><td><Toggle on={a.active} onClick={() => run(() => api.post(`/agents/${a.key}/toggle`), (r) => `${a.name} ${r.active ? 'activated' : 'paused'}`)} /></td></tr>)}</tbody></table></Card>
+        <Card title="Agent Performance (Today)" icon={I.BarChart3}><table className="t"><thead><tr><th>Agent</th><th>Status</th><th>Today</th><th>7 Days</th><th>No-alert %</th><th>Trend</th><th>Last Action</th><th></th></tr></thead><tbody>{core.map((a) => <tr key={a.key}><td><a.Ic size={14} style={{ color: a.c }} /> {a.name}</td><td><Badge color={a.active ? 'green' : 'gray'}>{a.active ? 'Active' : 'Paused'}</Badge></td><td>{a.today}</td><td>{a.week}</td><td>{a.accuracy}%</td><td><Sparkline values={a.trend.map((t) => t.value)} color={a.c} /></td><td className="small muted">{a.last ? `${fmtTime(a.last.at)}` : '–'}</td><td><Toggle on={a.active} onClick={() => run(() => api.post(`/agents/${a.key}/toggle`), (r) => `${a.name} ${r.active ? 'activated' : 'paused'}`)} /></td></tr>)}</tbody></table></Card>
         <Card title="Agent Workload Trend (7 Days)" icon={I.TrendingUp}><LineChart series={[{ name: 'Tasks', color: '#22d3ee', values: total }]} labels={days.map((d) => fmtDay(d))} height={230} area /></Card>
       </div>
     </>
@@ -170,13 +170,13 @@ export function AgentsManagement() {
           <div key={x.key} className={`card click-box ${sel === x.key ? 'sel' : ''}`} onClick={() => setSel(x.key)}>
             <div className="row between"><span className="ic-dot big"><XI size={20} /></span><span onClick={(e) => e.stopPropagation()}><Toggle on={x.active} onClick={() => toggle(x)} /></span></div>
             <h4 style={{ margin: '10px 0 4px' }}>{x.name}</h4><div className="small muted" style={{ minHeight: 34 }}>{x.desc}</div>
-            <div className="row between mt"><span className="small">Today <b>{x.today}</b></span><span className="small">Acc. <b>{x.accuracy}%</b></span><Sparkline values={x.trend.map((t) => t.value)} w={70} h={24} color={x.active ? '#22c55e' : '#64748b'} /></div>
+            <div className="row between mt"><span className="small">Today <b>{x.today}</b></span><span className="small">No-alert <b>{x.accuracy}%</b></span><Sparkline values={x.trend.map((t) => t.value)} w={70} h={24} color={x.active ? '#22c55e' : '#64748b'} /></div>
           </div>); })}</div>
         <Card title="Agent Details" icon={I.Info}>
           <div className="row"><span className="ic-dot big"><Ic size={22} /></span><div><h3 style={{ margin: 0 }}>{a.name}</h3><div className="row small" style={{ gap: 6 }}><Badge color={a.active ? 'green' : 'gray'}>{a.active ? 'Active' : 'Paused'}</Badge><Badge color="blue">{a.group}</Badge></div></div><span style={{ marginLeft: 'auto' }}><Toggle on={a.active} onClick={() => toggle(a)} /></span></div>
           <p className="small muted">{a.desc}</p>
           <div className="grid g3 mb">{[['Today', a.today], ['7 Days', a.week], ['All time', a.total]].map(([l, v]) => <div key={l} className="statbox"><div className="l">{l}</div><div className="v">{v}</div></div>)}</div>
-          <div className="row"><Ring value={a.accuracy} size={100} label={`${a.accuracy}%`} sub="Accuracy" color="#22c55e" /><div style={{ flex: 1 }}><div className="small muted">Activity – last 7 days</div><LineChart series={[{ name: a.name, color: '#22d3ee', values: a.trend.map((t) => t.value) }]} labels={a.trend.map((t) => fmtDay(t.label))} height={110} area /></div></div>
+          <div className="row"><Ring value={a.accuracy} size={100} label={`${a.accuracy}%`} sub="No-alert runs" color="#22c55e" /><div style={{ flex: 1 }}><div className="small muted">Activity – last 7 days</div><LineChart series={[{ name: a.name, color: '#22d3ee', values: a.trend.map((t) => t.value) }]} labels={a.trend.map((t) => fmtDay(t.label))} height={110} area /></div></div>
           <h4>Live Findings</h4><AgentFindings key={a.key} k={a.key} max={260} />
           <h4>Recent Actions</h4><div className="col" style={{ gap: 6, maxHeight: 220, overflowY: 'auto' }}>{mine.map((x, i) => <div key={i} className="small"><span className="muted">{fmtDate(x.at)} {fmtTime(x.at)}</span> – {x.message}</div>)}{!mine.length && <Empty>No actions recorded</Empty>}</div>
           {CORE.some((c) => c[0] === a.key) && <Btn primary style={{ marginTop: 12 }} onClick={() => nav(`/agents/${a.key}`)}>Open Agent Workspace →</Btn>}
@@ -191,7 +191,7 @@ function AgentStats({ k }) {
   const [A] = useApi('/agents');
   const a = A?.agents.find((x) => x.key === k);
   if (!a) return null;
-  return <div className="grid g4 mb"><Kpi icon={I.ListChecks} label="Tasks Today" value={a.today} /><Kpi icon={I.CalendarDays} label="Last 7 Days" value={a.week} /><Kpi icon={I.Target} label="Accuracy" value={`${a.accuracy}%`} /><Kpi icon={I.Clock} label="Last Action" value={a.last ? fmtTime(a.last.at) : '–'} sub={a.last?.message?.slice(0, 38)} /></div>;
+  return <div className="grid g4 mb"><Kpi icon={I.ListChecks} label="Tasks Today" value={a.today} /><Kpi icon={I.CalendarDays} label="Last 7 Days" value={a.week} /><Kpi icon={I.Target} label="No-alert Runs" value={`${a.accuracy}%`} /><Kpi icon={I.Clock} label="Last Action" value={a.last ? fmtTime(a.last.at) : '–'} sub={a.last?.message?.slice(0, 38)} /></div>;
 }
 
 /* ---------------------------------------------------------------- Screening Agent */
